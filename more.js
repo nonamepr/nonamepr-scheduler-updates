@@ -3,7 +3,7 @@
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
-} from './core.js?v=3.0.1';
+} from './core.js?v=3.1.0';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
@@ -51,13 +51,13 @@ export async function openNotifs() {
     let list = [];
     try { list = await api.b.listNotifications(actor(), { limit: 100 }); } catch (err) { toast(cleanErr(err), true); }
     const ub = Object.fromEntries(state.users.map((u) => [u.id, u]));
-    body.innerHTML = list.length ? '' : '<p class="empty">알림이 없습니다. 점검 댓글에서 @이름 으로 불리면 여기에 쌓입니다.</p>';
+    body.innerHTML = list.length ? '' : '<p class="empty">알림이 없습니다. 점검 댓글에서 @이름 으로 불리거나, 내 댓글에 감정표현이 달리면 여기에 쌓입니다.</p>';
     for (const n of list) {
       const who = ub[n.actorId];
       const row = document.createElement('button');
       row.className = 'notif' + (n.readAt ? ' read' : '');
       row.innerHTML = `<span class="avatar">${esc((who ? who.name : '?').slice(0, 1))}</span>
-        <span class="notif-main"><span class="notif-top"><b>${esc(who ? who.name : '누군가')}</b> 님이 회원님을 불렀습니다 <span class="muted">${timeAgo(n.createdAt)}</span></span>
+        <span class="notif-main"><span class="notif-top"><b>${esc(who ? who.name : '누군가')}</b> ${n.kind === 'reaction' ? `님이 회원님 댓글에 <span class="notif-emoji">${esc(n.emoji || '👍')}</span> 를 남겼습니다` : '님이 회원님을 불렀습니다'} <span class="muted">${timeAgo(n.createdAt)}</span></span>
         <span class="notif-card">${esc(n.title)}</span><span class="notif-body">${esc(n.body)}</span></span>
         ${n.readAt ? '' : '<span class="dot"></span>'}`;
       row.addEventListener('click', async () => {

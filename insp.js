@@ -4,7 +4,7 @@
 import {
   WD, state, api, actor, $, $$, esc, todayStr, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, pickSheet, sheet, openPage, ownerPicker, nav,
-} from './core.js?v=3.0.1';
+} from './core.js?v=3.1.0';
 
 const MEDIA_ORDER = ['파워링크', '파워컨텐츠', '카카오', '플레이스 광고', '유튜브', '구글광고', '블로그', '당근마켓', 'sns광고'];
 const EMOJIS = ['👍', '✅', '👀', '🙏', '❤️', '😂'];
@@ -124,19 +124,40 @@ function mdSplitRow(line) {
   return cells.map((c) => c.trim().replace(/<br\s*\/?>/gi, '\n'));
 }
 
+// ---------- 표의 오래된 열 숨기기 ----------
+// 표 바로 위 한 줄 '<!-- 숨긴 열: N -->' = 첫 열(항목 이름) 다음부터 N개 열을 숨긴다 (지우지 않음).
+// 주석이라 다른 프로그램에서 열어도 표는 그대로 보인다. 맨 오른쪽 열 하나는 항상 보인다.
+const HIDE_MARK = /^\s*<!--\s*숨긴 열\s*:?\s*(\d+)\s*-->\s*$/;
+function tableHide(tb) {
+  const w = tb.rows[0] ? tb.rows[0].length : 0;
+  return Math.max(0, Math.min(Number(tb.hide) || 0, w - 2));
+}
+// c 번째 열 지우기 (숨긴 열 수도 맞춘다)
+function tableDelCol(tb, c) {
+  if (c < 1 || !tb.rows[0] || c >= tb.rows[0].length || tb.rows[0].length <= 1) return false;
+  tb.rows.forEach((r) => r.splice(c, 1));
+  if (c <= (tb.hide || 0)) tb.hide = (tb.hide || 0) - 1;
+  tb.hide = tableHide(tb);
+  return true;
+}
+
 export function bodyParse(md) {
   const blocks = [];
   let table = null;
+  let hide = 0;   // 바로 아래 표의 '숨긴 열' 수 (<!-- 숨긴 열: N -->)
   const flushTable = () => { if (table && table.rows.length) blocks.push(table); table = null; };
   for (const raw of String(md || '').split('\n')) {
     if (/^\s*\|/.test(raw)) {
-      if (!table) table = { type: 'table', rows: [] };
+      if (!table) { table = { type: 'table', rows: [], hide }; hide = 0; }
       if (!/^\s*\|\s*:?-{3,}/.test(raw)) table.rows.push(mdSplitRow(raw));
       continue;
     }
     flushTable();
     const line = raw.replace(/\s+$/, '');
     if (!line.trim()) continue;
+    const hm = line.match(HIDE_MARK);
+    if (hm) { hide = Number(hm[1]) || 0; continue; }
+    hide = 0;
     const indent = Math.min(4, Math.floor(line.match(/^\s*/)[0].replace(/\t/g, '    ').length / 4));
     const t = line.trim();
     let m;
@@ -153,6 +174,7 @@ export function bodyParse(md) {
     if (b.type !== 'table') continue;
     const w = Math.max(1, ...b.rows.map((r) => r.length));
     b.rows = b.rows.map((r) => [...r, ...Array(w - r.length).fill('')]);
+    b.hide = tableHide(b);
   }
   return blocks;
 }
@@ -171,6 +193,7 @@ export function bodySerialize(blocks) {
     else if (b.type === 'ol') out.push(`${pad(b)}${b.num || 1}. ${b.text}`);
     else if (b.type === 'quote') out.push('> ' + b.text);
     else if (b.type === 'table') {
+      if (tableHide(b)) out.push(`<!-- 숨긴 열: ${tableHide(b)} -->`);
       b.rows.forEach((r, i) => {
         out.push('| ' + r.map((c) => String(c || '').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')).join(' | ') + ' |');
         if (i === 0) out.push('| ' + r.map(() => '---').join(' | ') + ' |');
@@ -206,7 +229,7 @@ const todayLabel = () => { const t = todayStr(); return `${t.slice(5, 7)}/${t.sl
 function addColumn(tb, label) {
   const w = tb.rows[0].length;
   let target = -1;
-  for (let c = 1; c < w; c++) if (tb.rows.every((r) => !String(r[c] || '').trim())) { target = c; break; }
+  for (let c = tableHide(tb) + 1; c < w; c++) if (tb.rows.every((r) => !String(r[c] || '').trim())) { target = c; break; }
   if (target === -1) { tb.rows.forEach((r) => r.push('')); target = w; }
   tb.rows[0][target] = label;
   return target;
@@ -218,7 +241,7 @@ export async function openCard(id, opts = {}) {
   let data;
   try { data = await api.b.getInspection(actor(), id); }
   catch (err) { return toast(cleanErr(err), true); }
-  const cur = { ...data, blocks: bodyParse(data.card.body), comments: [], shown: CMT_FIRST };
+  const cur = { ...data, blocks: bodyParse(data.card.body), comments: [], shown: CMT_FIRST, showHidden: new WeakSet() };
   const page = openPage({
     title: data.card.name,
     cls: 'insp-page',
@@ -524,15 +547,38 @@ export async function openCard(id, opts = {}) {
     await saveBody();
     renderBody();
   }
+  // 열 이름 (고르기 목록·확인창용)
+  const colLabel = (tb, c) => {
+    const t = String(tb.rows[0][c] || '').replace(/\s+/g, ' ').trim();
+    return t ? (t.length > 14 ? t.slice(0, 14) + '…' : t) : `${c + 1}번째 열`;
+  };
+  async function delCol(tb, c) {
+    const filled = tb.rows.slice(1).filter((r) => String(r[c] || '').trim()).length;
+    if (filled && !(await confirmSheet(`'${colLabel(tb, c)}' 열을 지울까요?\n적힌 칸 ${filled}개도 함께 지워집니다.\n안 보이게만 하려면 '여기까지 숨기기'를 쓰세요.`, { ok: '지우기', danger: true }))) return false;
+    return tableDelCol(tb, c);
+  }
+  function hideTo(tb, c) {
+    if (c > tb.rows[0].length - 2) { toast('맨 오른쪽 열은 숨길 수 없습니다', true); return false; }
+    tb.hide = c;
+    cur.showHidden.delete(tb);
+    toast(`오래된 열 ${c}개를 숨겼습니다 (지운 것 아님)`);
+    return true;
+  }
   function tableEl(tb, i) {
     const wrap = document.createElement('div');
     wrap.className = 'tbl-wrap';
-    wrap.innerHTML = `<div class="tbl-tools"><button class="mini primary" data-act="today">+ 오늘 날짜 열</button><button class="mini" data-act="row">+ 행</button><button class="mini" data-act="more">⋯</button></div>
+    const hide = tableHide(tb);
+    const open = hide > 0 && cur.showHidden.has(tb);
+    wrap.innerHTML = `<div class="tbl-tools"><button class="mini primary" data-act="today">+ 오늘 날짜 열</button><button class="mini" data-act="row">+ 행</button>
+        ${hide ? `<button class="mini" data-act="toggle">${open ? '접기' : `숨긴 열 ${hide}`}</button>` : ''}<button class="mini" data-act="more">⋯</button></div>
       <div class="tbl-scroll"><table class="tbl edit">${tb.rows.map((r, ri) => `<tr>${r.map((c, ci) => {
         const tag = ri === 0 ? 'th' : 'td';
-        return `<${tag} data-r="${ri}" data-c="${ci}" class="${ci === 0 ? 'first' : ''}">${c ? mdInline(c).replace(/\n/g, '<br>') : '&nbsp;'}</${tag}>`;
+        if (ci >= 1 && ci <= hide && !open) return ci === 1 ? `<${tag} class="hid-stub">${ri === 0 ? `‹ ${hide}` : ''}</${tag}>` : '';
+        const old = open && ci >= 1 && ci <= hide;
+        return `<${tag} data-r="${ri}" data-c="${ci}" class="${ci === 0 ? 'first' : ''}${old ? ' old' : ''}">${c ? mdInline(c).replace(/\n/g, '<br>') : '&nbsp;'}</${tag}>`;
       }).join('')}</tr>`).join('')}</table></div>`;
     for (const cell of wrap.querySelectorAll('[data-r]')) cell.addEventListener('click', (e) => { if (!e.target.closest('a')) editCell(i, Number(cell.dataset.r), Number(cell.dataset.c)); });
+    for (const stub of wrap.querySelectorAll('.hid-stub')) stub.addEventListener('click', () => { cur.showHidden.add(tb); renderBody(); });
     wrap.querySelector('.tbl-tools').addEventListener('click', async (e) => {
       const act = e.target.dataset.act;
       if (!act) return;
@@ -545,13 +591,28 @@ export async function openCard(id, opts = {}) {
         tb.rows.push(Array(tb.rows[0].length).fill(''));
         await saveBody(); renderBody();
         editCell(i, tb.rows.length - 1, 0);
+      } else if (act === 'toggle') {
+        if (cur.showHidden.has(tb)) cur.showHidden.delete(tb); else cur.showHidden.add(tb);
+        renderBody();
       } else if (act === 'more') {
+        const w = tb.rows[0].length;
         const a = await pickSheet('표', [
-          { label: '+ 빈 열 추가', value: 'col' }, { label: '− 마지막 열 지우기', value: 'delcol' },
+          { label: '+ 빈 열 추가', value: 'col' },
+          ...(w > 2 ? [{ label: '◀ 오래된 열 숨기기…', value: 'hidecol' }] : []),
+          ...(tableHide(tb) ? [{ label: `숨김 풀기 (숨긴 열 ${tableHide(tb)}개 다시 보이기)`, value: 'unhide' }] : []),
+          ...(w > 1 ? [{ label: '− 열 지우기…', value: 'delcol' }] : []),
           { label: '− 마지막 행 지우기', value: 'delrow' }, { label: '표 삭제', value: 'deltable', danger: true }]);
         if (!a) return;
         if (a === 'col') addColumn(tb, '');
-        else if (a === 'delcol') { if (tb.rows[0].length > 1) tb.rows.forEach((r) => r.pop()); }
+        else if (a === 'hidecol') {
+          const c = await pickSheet('어느 열까지 숨길까요? (그 열과 왼쪽 열들이 숨겨집니다)',
+            tb.rows[0].map((_, ci) => ci).filter((ci) => ci >= 1 && ci <= w - 2).map((ci) => ({ label: `◀ ${colLabel(tb, ci)}까지 (${ci}개)`, value: ci })));
+          if (c === null || !hideTo(tb, c)) return;
+        } else if (a === 'unhide') { tb.hide = 0; cur.showHidden.delete(tb); }
+        else if (a === 'delcol') {
+          const c = await pickSheet('지울 열을 고르세요', tb.rows[0].map((_, ci) => ci).filter((ci) => ci >= 1).map((ci) => ({ label: colLabel(tb, ci) + (ci <= tableHide(tb) ? ' (숨김)' : ''), value: ci, danger: true })));
+          if (c === null || !(await delCol(tb, c))) return;
+        }
         else if (a === 'delrow') { if (tb.rows.length > 1) tb.rows.pop(); }
         else if (a === 'deltable') { if (!(await confirmSheet('이 표를 삭제할까요?', { ok: '삭제', danger: true }))) return; cur.blocks.splice(i, 1); }
         await saveBody(); renderBody();
@@ -574,6 +635,7 @@ export async function openCard(id, opts = {}) {
     const s = sheet({
       title: r === 0 ? `머리칸 · ${colName}` : `${rowName} · ${colName}`,
       html: `<textarea class="input sheet-input" rows="2">${esc(tb.rows[r][c] || '')}</textarea>
+        ${r === 0 && c >= 1 ? `<div class="sheet-col-acts">${c <= tb.rows[0].length - 2 ? '<button class="mini" data-a="hide">◀ 여기까지 숨기기</button>' : ''}<button class="mini danger" data-a="delcol">이 열 지우기</button></div>` : ''}
         <div class="sheet-btns"><button class="btn ghost" data-a="no">취소</button>
         ${hasNext ? '<button class="btn ghost" data-a="next">다음 칸 ↓</button>' : ''}
         <button class="btn primary" data-a="ok">저장</button></div>`,
@@ -583,6 +645,10 @@ export async function openCard(id, opts = {}) {
     const commit = async () => { tb.rows[r][c] = inp.value.replace(/\s+$/, ''); await saveBody(); renderBody(); };
     s.el.querySelector('[data-a="no"]').onclick = () => s.close();
     s.el.querySelector('[data-a="ok"]').onclick = async () => { s.close(); await commit(); };
+    const hb = s.el.querySelector('[data-a="hide"]');
+    if (hb) hb.onclick = async () => { s.close(); if (hideTo(tb, c)) { await saveBody(); renderBody(); } };
+    const db = s.el.querySelector('[data-a="delcol"]');
+    if (db) db.onclick = async () => { s.close(); if (await delCol(tb, c)) { await saveBody(); renderBody(); } };
     const nx = s.el.querySelector('[data-a="next"]');
     if (nx) nx.onclick = async () => { s.close(); await commit(); editCell(i, r + 1, c); };
     inp.addEventListener('keydown', async (e) => {
