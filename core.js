@@ -1,7 +1,7 @@
 // 휴대폰 웹앱 공용 부품 — 상태 · 날짜 · 화면 도구(알림창·확인창·입력창·페이지) · 담당자 고르기
 // 서버 조회·저장은 PC 와 같은 코드(cloud-store.js)를 api 로 쓴다.
 
-export const APP_VERSION = '3.1.0';  // 바꾸면 npm run web 이 파일 주소의 ?v= 도 맞춘다
+export const APP_VERSION = '3.2.0';  // 바꾸면 npm run web 이 파일 주소의 ?v= 도 맞춘다
 export const WD = ['일', '월', '화', '수', '목', '금', '토'];
 
 export const state = {
@@ -10,6 +10,7 @@ export const state = {
   visible: [],       // 내가 일정을 볼 수 있는 사람
   owner: null,       // 오늘·달력에서 보는 사람 (사람 id 또는 'all')
   date: null,        // 오늘 탭에서 보는 날짜
+  todayClient: '',   // 오늘 탭 입력칸에서 고른 업체 (새 업무에 붙는다, v3.2.0)
   calY: 0, calM: 0,  // 달력 탭의 연·월
   calSel: null,      // 달력에서 고른 날짜
   tab: 'today',

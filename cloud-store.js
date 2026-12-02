@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.4.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.5.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -1004,7 +1004,18 @@ class CloudStore {
     return data.map(rowToTask);
   }
 
-  // ---------- 업체 태그 ----------
+  // ---------- 업체 ----------
+  // 업체 목록 + 업무 수 (v2.5.0). 서버 함수 task_clients 가 없으면 업무의 업체 칸에서 센다
+  async listClients() {
+    const { data, error } = await this.sb.rpc('task_clients');
+    if (!error && Array.isArray(data)) return data.map((r) => ({ name: r.name, count: Number(r.n) || 0 }));
+    const { data: rows, error: e2 } = await this.sb.from('tasks').select('tag').neq('tag', '');
+    if (e2) return [];
+    const m = new Map();
+    for (const r of rows) m.set(r.tag, (m.get(r.tag) || 0) + 1);
+    return [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
   async listTags() {
     const { data, error } = await this.sb.from('tasks').select('tag').neq('tag', '');
     if (error) return [];
@@ -1021,6 +1032,7 @@ class CloudStore {
     if (args.from) q = q.gte('date', args.from);
     if (args.to) q = q.lte('date', args.to);
     if (args.status && args.status !== 'all') q = q.eq('status', args.status);
+    if (args.tag) q = q.eq('tag', args.tag);   // 업체별 보기 (v2.5.0)
 
     const { data, error } = await q.order('date').order('due_time');
     check(error, '업무를 불러오지 못했습니다.');

@@ -2,9 +2,9 @@
 // · 화면 파일은 '인터넷 먼저' — 새 버전을 올리면 다음에 열 때 바로 바뀐다 (안 되면 저장해 둔 것으로)
 // · 일정 데이터(서버 통신)는 저장하지 않는다
 // · 휴대폰 알림(웹 푸시)을 받아 띄우고, 누르면 앱의 해당 화면을 연다
-const CACHE = 'scheduler-shell-v3.1.0';
+const CACHE = 'scheduler-shell-v3.2.0';
 const SHELL = [
-  './', './index.html', './styles.css', './app.js?v=3.1.0', './core.js?v=3.1.0', './insp.js?v=3.1.0', './meet.js?v=3.1.0', './more.js?v=3.1.0', './cloud-store.js?v=3.1.0',
+  './', './index.html', './styles.css', './app.js?v=3.2.0', './core.js?v=3.2.0', './insp.js?v=3.2.0', './meet.js?v=3.2.0', './more.js?v=3.2.0', './cloud-store.js?v=3.2.0',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

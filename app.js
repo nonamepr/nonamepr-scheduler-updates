@@ -5,11 +5,11 @@
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
-  toast, confirmSheet, inputSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.1.0';
-import './insp.js?v=3.1.0';
-import './meet.js?v=3.1.0';
-import './more.js?v=3.1.0';
+  toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
+} from './core.js?v=3.2.0';
+import './insp.js?v=3.2.0';
+import './meet.js?v=3.2.0';
+import './more.js?v=3.2.0';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +28,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.1.0'),
+    import('./cloud-store.js?v=3.2.0'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -221,6 +221,7 @@ export function renderTaskList(box, tasks, { emptyText = '', showDate = false, o
       t.dueTime ? `<span>⏱ ${esc(t.dueTime)}</span>` : '',
       leave ? '' : `<span>${PRIO[t.priority] || ''}</span>`,
       leave || t.status === 'todo' ? '' : `<span>${STAT[t.status]}</span>`,
+      t.tag ? `<span class="client">🏥 ${esc(t.tag)}</span>` : '',
       asg ? `<span class="asg">요청: ${esc(asg.name)}</span>` : '',
     ].filter(Boolean).join('');
     li.innerHTML = `${leave ? '' : `<input type="checkbox" class="chk" ${t.status === 'done' ? 'checked' : ''} ${canEditTask(t) ? '' : 'disabled'} aria-label="완료" />`}
@@ -248,14 +249,42 @@ $('#t-add').addEventListener('submit', async (e) => {
   const title = inp.value.trim();
   if (!title) return;
   inp.value = '';
-  await addTask(state.date, title);
+  await addTask(state.date, title, state.todayClient);
   await renderToday();
 });
 
-export async function addTask(date, title) {
+// ---------- 업체 (v3.2.0 — PC v2.5.0 과 같은 업무의 tag 칸) ----------
+// 결과: 업체 이름 / '' (업체 없음) / null (취소)
+export async function pickClient(current, title = '업체 고르기') {
+  let list = [];
+  try { list = await api.b.listClients(actor()); } catch { /* 목록이 없어도 새 이름은 쓸 수 있다 */ }
+  const opts = list.map((c) => ({ label: `${c.name === current ? '✓ ' : ''}${c.name}  (${c.count})`, value: c.name }));
+  opts.push({ label: '+ 새 업체 이름 쓰기', value: '__new' });
+  if (current) opts.push({ label: '업체 없음', value: '__none' });
+  const v = await pickSheet(title, opts);
+  if (v === null || v === undefined) return null;
+  if (v === '__none') return '';
+  if (v === '__new') {
+    const name = await inputSheet({ title: '새 업체 이름', placeholder: '예: 메디람한방병원', ok: '고르기' });
+    return name === null || !name.trim() ? null : name.trim();
+  }
+  return v;
+}
+function setClientBtn(btn, name, empty) {
+  btn.querySelector('.client-pick-name').textContent = name || empty;
+  btn.classList.toggle('on', !!name);
+}
+$('#t-client').addEventListener('click', async () => {
+  const v = await pickClient(state.todayClient, '새 업무에 붙일 업체');
+  if (v === null) return;
+  state.todayClient = v;
+  setClientBtn($('#t-client'), v, '업체');
+});
+
+export async function addTask(date, title, tag = '') {
   const owner = state.owner && state.owner !== 'all' && state.me.isAdmin && canManage(state.owner) ? state.owner : actor();
   try {
-    await api.b.createTask({ actorId: actor(), ownerId: owner, title, date, priority: 'normal', status: 'todo' });
+    await api.b.createTask({ actorId: actor(), ownerId: owner, title, date, priority: 'normal', status: 'todo', tag: tag || '' });
     if (owner !== actor()) toast(`${ownerNames([owner])} 님 일정에 넣었습니다`);
     return true;
   } catch (err) { toast(cleanErr(err), true); return false; }
@@ -383,6 +412,8 @@ export async function openTask(id, force = false) {
         ${isMeet ? '<button class="link-row" data-go="meet">🗒 회의록 열기 ›</button>' : ''}
         ${String(t.sourceKey || '').startsWith('review:') ? '<button class="link-row" data-go="review">🛡 심의 관리에서 보기 ›</button>' : ''}
         <input class="title-input" id="d-title" value="${esc(t.title)}" placeholder="제목" ${ro ? 'disabled' : ''} />
+        <div class="d-client-row"><span class="muted">업체</span>
+          <button type="button" id="d-client" class="client-pick${t.tag ? ' on' : ''}" ${ro ? 'disabled' : ''}>🏥 <span class="client-pick-name">${esc(t.tag || '없음')}</span></button></div>
         <div class="fld-grid">
           <label class="fld">날짜<input id="d-date" type="date" class="input" value="${esc(t.date)}" ${ro ? 'disabled' : ''} /></label>
           <label class="fld">시간·소요<input id="d-time" class="input" value="${esc(t.dueTime || '')}" placeholder="예: 14:00, 2시간" ${ro ? 'disabled' : ''} /></label>
@@ -408,6 +439,13 @@ export async function openTask(id, force = false) {
         } catch (err) { toast(cleanErr(err), true); }
       };
       $('#d-title', body).addEventListener('change', (e) => { const v = e.target.value.trim(); if (v) save({ title: v }); else e.target.value = t.title; });
+      $('#d-client', body).addEventListener('click', async () => {
+        if (ro) return;
+        const v = await pickClient(t.tag || '');
+        if (v === null || v === (t.tag || '')) return;
+        await save({ tag: v });
+        setClientBtn($('#d-client', body), v, '없음');
+      });
       $('#d-date', body).addEventListener('change', (e) => { if (e.target.value) save({ date: e.target.value }); });
       $('#d-time', body).addEventListener('change', (e) => save({ dueTime: e.target.value.trim() }));
       $('#d-prio', body).addEventListener('change', (e) => save({ priority: e.target.value }));
