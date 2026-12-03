@@ -3,7 +3,7 @@
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
-} from './core.js?v=3.2.0';
+} from './core.js?v=3.2.1';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
@@ -348,7 +348,7 @@ export function openReviews() {
     title: '심의 관리',
     right: [{ label: '+ 등록', onClick: () => reviewForm(null) }],
     build: (body) => {
-      body.innerHTML = `<input class="input" id="rv-q" placeholder="광고명·구분·심의번호 검색" />
+      body.innerHTML = `<input class="input" id="rv-q" placeholder="광고명·업체·구분·심의번호 검색" />
         <div class="filters"><select class="input" id="rv-kind"><option value="all">전체</option><option value="review">심의</option><option value="landing">파컨 랜딩</option></select>
           <select class="input" id="rv-status"><option value="active">진행 중</option><option value="ended">종료</option><option value="all">전체</option></select></div>
         <p class="summary" id="rv-sum"></p><div id="rv-list"></div>`;
@@ -373,7 +373,7 @@ export function openReviews() {
       if (f.kind !== 'all' && r.kind !== f.kind) return false;
       if (f.status === 'active' && !r.active) return false;
       if (f.status === 'ended' && r.active) return false;
-      if (f.q && !`${r.name} ${r.media} ${r.reviewNo} ${r.notes}`.toLowerCase().includes(f.q)) return false;
+      if (f.q && !`${r.name} ${r.client || ''} ${r.media} ${r.reviewNo} ${r.notes}`.toLowerCase().includes(f.q)) return false;
       return true;
     });
     const box = $('#rv-list');
@@ -382,7 +382,7 @@ export function openReviews() {
       const d = daysLeft(r.expiresOn);
       const lv = !r.active ? 'off' : d < 0 ? 'lv-exp' : d <= 30 ? 'lv-red' : d <= 90 ? 'lv-org' : '';
       const ids = [r.ownerId || r.createdBy, ...coOf(r)].filter(Boolean);
-      const meta = [r.media, r.kind === 'review' ? (r.reviewNo || '번호 없음') : `등록 ${r.startOn}`, ids.length ? `담당 ${ownerNames(ids, true)}` : ''].filter(Boolean).join(' · ');
+      const meta = [r.client ? `🏥 ${r.client}` : '', r.media, r.kind === 'review' ? (r.reviewNo || '번호 없음') : `등록 ${r.startOn}`, ids.length ? `담당 ${ownerNames(ids, true)}` : ''].filter(Boolean).join(' · ');
       const row = document.createElement('button');
       row.className = `rv ${lv}`;
       row.innerHTML = `<span class="row-main"><span class="row-title"><span class="tag ${r.kind}">${r.kind === 'landing' ? '랜딩' : '심의'}</span> ${esc(r.name)}
@@ -399,7 +399,9 @@ export function openReviews() {
       wide: true,
       html: `<div class="seg" id="vf-kind"><button data-k="review">심의</button><button data-k="landing">파컨 랜딩</button></div>
         <label class="fld">광고명<input class="input" id="vf-name" value="${esc(r ? r.name : '')}" /></label>
-        <label class="fld">구분<input class="input" id="vf-media" list="vf-medias" value="${esc(r ? r.media : '')}" placeholder="예: 파워컨텐츠" /></label>
+        <label class="fld">업체 <span class="muted">(자동 업무에도 🏥 업체로 붙음)</span><input class="input" id="vf-client" list="vf-clients" value="${esc(r ? (r.client || '') : '')}" placeholder="예: 메디람한방병원 (비우면 업체 없음)" /></label>
+        <datalist id="vf-clients"></datalist>
+        <label class="fld">구분 <span class="muted">(매체)</span><input class="input" id="vf-media" list="vf-medias" value="${esc(r ? r.media : '')}" placeholder="예: 파워컨텐츠" /></label>
         <datalist id="vf-medias">${[...new Set(items.map((x) => x.media).filter(Boolean))].sort().map((m) => `<option value="${esc(m)}"></option>`).join('')}</datalist>
         <label class="fld" id="vf-no-w">심의번호<input class="input" id="vf-no" value="${esc(r ? r.reviewNo : '')}" /></label>
         <label class="fld" id="vf-exp-w">심의 종료일<input class="input" type="date" id="vf-exp" value="${esc(r && r.kind === 'review' ? r.expiresOn : '')}" /></label>
@@ -413,6 +415,11 @@ export function openReviews() {
     });
     const E = s.el;
     let kind = r ? r.kind : 'review';
+    // 업체 입력 도움말: 업무에 쓰는 업체 목록 (PC 와 같은 목록, 고르기 시트 대신 입력칸 — 시트 위에 시트를 겹치지 않게)
+    api.b.listClients(actor()).then((list) => {
+      $('#vf-clients', E).innerHTML = [...new Set([...(list || []).map((c) => c.name), ...items.map((x) => x.client)].filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, 'ko')).map((c) => `<option value="${esc(c)}"></option>`).join('');
+    }).catch(() => {});
     const owners = ownerPicker($('#vf-owners', E), { users: state.users, selected: r ? [r.ownerId || r.createdBy || actor(), ...coOf(r)] : [actor()] });
     const preview = () => {
       const landing = kind === 'landing';
@@ -459,6 +466,7 @@ export function openReviews() {
         kind, name: $('#vf-name', E).value.trim(), media: $('#vf-media', E).value.trim(),
         reviewNo: landing ? '' : $('#vf-no', E).value.trim(), startOn: landing ? $('#vf-start', E).value : null,
         noticeDays: Number($('#vf-notice', E).value), ownerId: owners.get()[0], coOwnerIds: owners.get().slice(1), notes: $('#vf-notes', E).value,
+        client: $('#vf-client', E).value.trim(),
       };
       if (!landing) data.expiresOn = $('#vf-exp', E).value;
       if (r) data.active = $('#vf-active', E).checked;

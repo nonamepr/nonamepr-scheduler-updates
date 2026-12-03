@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.5.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.5.1 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -63,6 +63,7 @@ function rowToReview(r) {
     kind: r.kind,
     name: r.name,
     media: r.media || '',
+    client: r.client || '',   // 업체 (v2.5.1, 업무의 업체 칸 tasks.tag 와 같은 이름)
     reviewNo: r.review_no || '',
     startOn: r.start_on || null,
     expiresOn: r.expires_on,
@@ -76,6 +77,8 @@ function rowToReview(r) {
     updatedAt: r.updated_at,
   };
 }
+// 심의 업체 칸(client)이 아직 없는 서버인지 (SQL 적용 전 서버에서도 저장은 되게)
+const noClientCol = (e) => !!e && /client/.test(e.message || '') && /schema cache|does not exist|Could not find/i.test(e.message || '');
 const LANDING_DAYS = 180; // 서버 트리거와 같은 값 (종료일은 서버가 최종 계산)
 const AHEAD_DAYS = 7;     // 반복·점검 업무를 며칠 앞까지 미리 만들어 둘지 (store.js 와 같게 유지)
 
@@ -531,7 +534,7 @@ class CloudStore {
     const map = {
       kind: 'kind', name: 'name', media: 'media', reviewNo: 'review_no', startOn: 'start_on',
       expiresOn: 'expires_on', noticeDays: 'notice_days', ownerId: 'owner_id', active: 'active', notes: 'notes',
-      coOwnerIds: 'co_owner_ids',
+      coOwnerIds: 'co_owner_ids', client: 'client',
     };
     for (const [k, col] of Object.entries(map)) {
       if (k in d && d[k] !== undefined) row[col] = d[k] === '' && (k === 'ownerId' || k === 'startOn') ? null : d[k];
@@ -548,13 +551,22 @@ class CloudStore {
     if (!String(d.name || '').trim()) throw new Error('광고명을 입력하세요.');
     const row = this._reviewRow({ ...d, ownerId: d.ownerId || this.user.id });
     row.created_by = this.user.id;
-    const { data, error } = await this.sb.from('ad_reviews').insert(row).select().single();
+    let { data, error } = await this.sb.from('ad_reviews').insert(row).select().single();
+    if (noClientCol(error) && 'client' in row) {   // 업체 칸이 아직 없는 서버면 업체 없이 저장
+      delete row.client;
+      ({ data, error } = await this.sb.from('ad_reviews').insert(row).select().single());
+    }
     check(error, '심의 등록에 실패했습니다.');
     return rowToReview(data);
   }
 
   async updateReview(_actorId, id, patch) {
-    const { data, error } = await this.sb.from('ad_reviews').update(this._reviewRow(patch)).eq('id', id).select();
+    const row = this._reviewRow(patch);
+    let { data, error } = await this.sb.from('ad_reviews').update(row).eq('id', id).select();
+    if (noClientCol(error) && 'client' in row) {   // 업체 칸이 아직 없는 서버면 업체 없이 저장
+      delete row.client;
+      ({ data, error } = await this.sb.from('ad_reviews').update(row).eq('id', id).select());
+    }
     check(error, '심의 수정에 실패했습니다.');
     if (!data || !data.length) throw new Error('심의를 찾을 수 없습니다.');
     return rowToReview(data[0]);

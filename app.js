@@ -6,10 +6,10 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.2.0';
-import './insp.js?v=3.2.0';
-import './meet.js?v=3.2.0';
-import './more.js?v=3.2.0';
+} from './core.js?v=3.2.1';
+import './insp.js?v=3.2.1';
+import './meet.js?v=3.2.1';
+import './more.js?v=3.2.1';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +28,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.2.0'),
+    import('./cloud-store.js?v=3.2.1'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
