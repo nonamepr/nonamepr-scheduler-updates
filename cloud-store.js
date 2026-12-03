@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.5.1 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.5.2 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -79,6 +79,41 @@ function rowToReview(r) {
 }
 // 심의 업체 칸(client)이 아직 없는 서버인지 (SQL 적용 전 서버에서도 저장은 되게)
 const noClientCol = (e) => !!e && /client/.test(e.message || '') && /schema cache|does not exist|Could not find/i.test(e.message || '');
+
+// ---------- 제목 속 병원 줄임말 → 업체 자동 지정 (v2.5.2, 2026-12-03) ----------
+// '한음_강남신경과_포스팅' → 업체 한음신경정신과한의원 / 제목 '강남신경과_포스팅'
+// '기타_한음_키워드리스팅' → 업체 한음신경정신과한의원 / 제목 '기타_키워드리스팅'
+// 앞 두 칸만 본다. 칸이 업체 이름과 같거나, 아래 별칭이거나, 업체 이름의 앞부분과 같고 그런 업체가 하나뿐일 때만.
+// 마지막 칸(본문)은 업체로 보지 않는다. 자동 업무(점검_·회의_·심의…)는 건드리지 않는다.
+// ※ store.js 와 cloud-store.js 에 같은 코드 — 한쪽만 고치지 말 것
+const CLIENT_ALIASES = {
+  '튼튼': '튼튼한방병원', '1튼튼': '튼튼한방병원', '동탄1': '튼튼한방병원', '동탄1튼튼': '튼튼한방병원',
+  '2튼튼': '동탄2 튼튼한방병원', '동탄2': '동탄2 튼튼한방병원', '동탄2튼튼': '동탄2 튼튼한방병원',
+  '산청': '동의보감한의원', '뇌편': '강남뇌편한의원', '스디치': '스마일디자인치과병원',
+};
+const TITLE_SYSTEM_HEADS = ['점검', '회의', '심의연장확인', '심의종료', '랜딩갱신준비', '랜딩갱신'];
+function clientFromTitle(title, names) {
+  const parts = String(title || '').split('_');
+  if (parts.length < 2 || TITLE_SYSTEM_HEADS.includes(parts[0].trim())) return null;
+  const norm = (s) => String(s).replace(/\s+/g, '').toLowerCase();
+  const list = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))];
+  const find = (seg) => {
+    const s = norm(seg);
+    if (s.length < 2) return '';
+    const exact = list.find((n) => norm(n) === s);
+    if (exact) return exact;
+    if (CLIENT_ALIASES[s]) return CLIENT_ALIASES[s];
+    const hits = list.filter((n) => norm(n).startsWith(s));
+    return hits.length === 1 ? hits[0] : '';
+  };
+  for (let i = 0; i < 2 && i < parts.length - 1; i++) {
+    const client = find(parts[i]);
+    if (!client) continue;
+    const rest = parts.filter((_, j) => j !== i).join('_').trim();
+    return rest ? { client, title: rest } : null;
+  }
+  return null;
+}
 const LANDING_DAYS = 180; // 서버 트리거와 같은 값 (종료일은 서버가 최종 계산)
 const AHEAD_DAYS = 7;     // 반복·점검 업무를 며칠 앞까지 미리 만들어 둘지 (store.js 와 같게 유지)
 
@@ -1018,6 +1053,15 @@ class CloudStore {
 
   // ---------- 업체 ----------
   // 업체 목록 + 업무 수 (v2.5.0). 서버 함수 task_clients 가 없으면 업무의 업체 칸에서 센다
+  // 제목 → 업체 자동 지정에 쓰는 업체 이름 목록 (5분 보관 — 업무 올릴 때마다 서버에 묻지 않게)
+  async _clientNames() {
+    if (this._cnCache && Date.now() - this._cnCache.at < 5 * 60 * 1000) return this._cnCache.list;
+    let list = [];
+    try { list = (await this.listClients()).map((x) => x.name); } catch { /* 목록을 못 받으면 별칭만으로 */ }
+    this._cnCache = { at: Date.now(), list };
+    return list;
+  }
+
   async listClients() {
     const { data, error } = await this.sb.rpc('task_clients');
     if (!error && Array.isArray(data)) return data.map((r) => ({ name: r.name, count: Number(r.n) || 0 }));
@@ -1100,8 +1144,14 @@ class CloudStore {
   async createTask(task) {
     const me = this.user;
     if (!me) throw new Error('로그인이 필요합니다.');
-    const title = (task.title || '').trim();
+    let title = (task.title || '').trim();
     if (!title) throw new Error('업무 제목을 입력하세요.');
+    let tag = String(task.tag || '').trim();
+    // 제목 속 병원 줄임말 → 업체 (v2.5.2)
+    if (title.includes('_')) {
+      const hit = clientFromTitle(title, await this._clientNames());
+      if (hit) { title = hit.title; tag = hit.client; }
+    }
 
     const ownerId = me.isAdmin && task.ownerId ? task.ownerId : me.id;
     const coOwnerIds = me.isAdmin ? cleanIds(task.coOwnerIds, ownerId) : [];
@@ -1110,7 +1160,7 @@ class CloudStore {
       co_owner_ids: coOwnerIds,
       title,
       notes: task.notes || '',
-      tag: String(task.tag || '').trim(),
+      tag,
       date: task.date,
       due_time: task.dueTime || '',
       priority: task.priority || 'normal',
@@ -1130,6 +1180,11 @@ class CloudStore {
     const row = { updated_at: new Date().toISOString() };
     for (const [k, col] of Object.entries(map)) {
       if (k in patch && patch[k] !== undefined) row[col] = patch[k];
+    }
+    // 제목을 고칠 때도 병원 줄임말이 있으면 업체로 옮긴다 (v2.5.2)
+    if (typeof row.title === 'string' && row.title.includes('_')) {
+      const hit = clientFromTitle(row.title, await this._clientNames());
+      if (hit) { row.title = hit.title; row.tag = hit.client; }
     }
     if ('coOwnerIds' in patch && patch.coOwnerIds !== undefined) {
       row.co_owner_ids = cleanIds(patch.coOwnerIds, patch.ownerId);

@@ -6,10 +6,10 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.2.1';
-import './insp.js?v=3.2.1';
-import './meet.js?v=3.2.1';
-import './more.js?v=3.2.1';
+} from './core.js?v=3.2.2';
+import './insp.js?v=3.2.2';
+import './meet.js?v=3.2.2';
+import './more.js?v=3.2.2';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +28,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.2.1'),
+    import('./cloud-store.js?v=3.2.2'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -432,8 +432,14 @@ export async function openTask(id, force = false) {
       const save = async (patch) => {
         if (ro) return;
         try {
-          await api.b.updateTask(t.id, { actorId: actor(), ...patch });
+          const r = await api.b.updateTask(t.id, { actorId: actor(), ...patch });
           Object.assign(t, patch);
+          // 제목 속 병원 줄임말을 업체로 옮겼으면(v3.2.2) 화면의 제목·업체도 맞춘다
+          if (r && typeof patch.title === 'string' && r.title !== patch.title) {
+            t.title = r.title; t.tag = r.tag || '';
+            $('#d-title', body).value = t.title;
+            setClientBtn($('#d-client', body), t.tag, '없음');
+          }
           saved.textContent = '저장됨 ✓';
           setTimeout(() => { saved.textContent = ''; }, 1500);
         } catch (err) { toast(cleanErr(err), true); }
