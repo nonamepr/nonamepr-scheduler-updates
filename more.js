@@ -3,7 +3,7 @@
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
-} from './core.js?v=3.2.3';
+} from './core.js?v=3.2.4';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {

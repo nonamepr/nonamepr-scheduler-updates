@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.5.4 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.5.5 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };

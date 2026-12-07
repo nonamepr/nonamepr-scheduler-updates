@@ -6,10 +6,10 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.2.3';
-import './insp.js?v=3.2.3';
-import './meet.js?v=3.2.3';
-import './more.js?v=3.2.3';
+} from './core.js?v=3.2.4';
+import './insp.js?v=3.2.4';
+import './meet.js?v=3.2.4';
+import './more.js?v=3.2.4';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +28,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.2.3'),
+    import('./cloud-store.js?v=3.2.4'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -199,9 +199,12 @@ async function renderToday() {
   const done = work.filter((t) => t.status === 'done').length;
   $('#t-fill').style.width = (work.length ? Math.round((done / work.length) * 100) : 0) + '%';
   $('#t-prog').textContent = work.length ? `${done}/${work.length} 완료` : '—';
-  renderTaskList(listEl, day, { emptyText: '할 일이 없습니다.' });
+  renderTaskList(listEl, doneLast(day), { emptyText: '할 일이 없습니다.' });
   refreshOverdue();
 }
+
+// 완료한 업무는 아래로 (v3.2.4 — PC v2.5.5 와 같게). 하루치 목록(오늘 탭 · 달력 아래)에만 쓴다. 나머지 순서는 그대로
+const doneLast = (list) => [...list.filter((t) => t.status !== 'done'), ...list.filter((t) => t.status === 'done')];
 
 // 업무 목록 그리기 (오늘 탭 · 달력 아래 목록 · 검색 결과에서 같이 씀)
 export function renderTaskList(box, tasks, { emptyText = '', showDate = false, onChange } = {}) {
@@ -375,7 +378,7 @@ function renderCalDay() {
   const ds = state.calSel;
   $('#c-day-title').textContent = dateLabel(ds) + (ds === todayStr() ? ' · 오늘' : '');
   const day = calTasks.filter((t) => t.date === ds);
-  renderTaskList($('#c-day-list'), day, { emptyText: '이 날은 업무가 없습니다.', onChange: () => renderCal() });
+  renderTaskList($('#c-day-list'), doneLast(day), { emptyText: '이 날은 업무가 없습니다.', onChange: () => renderCal() });
 }
 $('#c-add').addEventListener('click', async () => {
   const title = await inputSheet({ title: `${dateLabel(state.calSel)}에 업무 추가`, placeholder: '할 일 입력', ok: '추가' });

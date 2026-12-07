@@ -4,7 +4,7 @@
 // · 휴대폰 알림(웹 푸시)을 받아 띄우고, 누르면 앱의 해당 화면을 연다
 const CACHE = 'scheduler-shell-v3.2.0';
 const SHELL = [
-  './', './index.html', './styles.css', './app.js?v=3.2.3', './core.js?v=3.2.3', './insp.js?v=3.2.3', './meet.js?v=3.2.3', './more.js?v=3.2.3', './cloud-store.js?v=3.2.3',
+  './', './index.html', './styles.css', './app.js?v=3.2.4', './core.js?v=3.2.4', './insp.js?v=3.2.4', './meet.js?v=3.2.4', './more.js?v=3.2.4', './cloud-store.js?v=3.2.4',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
