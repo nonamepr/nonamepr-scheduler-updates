@@ -6,10 +6,10 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.2.2';
-import './insp.js?v=3.2.2';
-import './meet.js?v=3.2.2';
-import './more.js?v=3.2.2';
+} from './core.js?v=3.2.3';
+import './insp.js?v=3.2.3';
+import './meet.js?v=3.2.3';
+import './more.js?v=3.2.3';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +28,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.2.2'),
+    import('./cloud-store.js?v=3.2.3'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -485,6 +485,7 @@ export async function openTask(id, force = false) {
   });
 }
 nav.openTask = openTask;
+nav.pickClient = pickClient;   // 더보기 → 반복 업무 등록에서도 쓴다 (v3.2.3)
 nav.renderTaskList = renderTaskList;
 
 // ---------- 알림을 눌러 들어왔을 때 (#day=… / #insp=… / #meet=…) ----------

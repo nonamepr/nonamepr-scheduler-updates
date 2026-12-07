@@ -3,7 +3,7 @@
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
-} from './core.js?v=3.2.2';
+} from './core.js?v=3.2.3';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
@@ -213,7 +213,7 @@ export function openRecur() {
       const row = document.createElement('div');
       row.className = 'rrow' + (r.active ? '' : ' off');
       row.innerHTML = `<button class="rrow-main"><span class="row-title">${r.kind === 'meeting' ? '<span class="kind">🗒 회의</span> ' : ''}${esc(r.title)}</span>
-          <span class="row-meta">${esc(whenText(r) + (r.dueTime ? ' ' + r.dueTime : ''))}${ids.length > 1 || who === 'all' ? ' · ' + esc(ownerNames(ids, true)) : ''}</span></button>
+          <span class="row-meta">${r.tag ? '🏥 ' + esc(r.tag) + ' · ' : ''}${esc(whenText(r) + (r.dueTime ? ' ' + r.dueTime : ''))}${ids.length > 1 || who === 'all' ? ' · ' + esc(ownerNames(ids, true)) : ''}</span></button>
         ${r.kind === 'meeting' ? '<button class="mini rr-min">회의록</button>' : ''}
         <label class="switch"><input type="checkbox" ${r.active ? 'checked' : ''} /><span></span></label>`;
       row.querySelector('.rrow-main').addEventListener('click', () => recurForm(r, draw));
@@ -238,6 +238,7 @@ function recurForm(rule, after) {
     html: `<div class="seg" id="rf-kind"><button data-k="task">업무</button><button data-k="meeting">🗒 회의</button></div>
       <label class="fld"><span id="rf-title-l">업무 제목</span><input class="input" id="rf-title" value="${esc(rule ? rule.title : '')}" /></label>
       <p class="hint hidden" id="rf-meet-help">참석자 스케줄에 '회의_이름' 업무가 들어가고, 누르면 회의록이 열립니다.</p>
+      <div class="fld" id="rf-client-w">업체 <button type="button" id="rf-client" class="client-pick">🏥 <span class="client-pick-name">업체 없음</span></button></div>
       <div class="fld-grid"><label class="fld">주기<select class="input" id="rf-type"><option value="daily">매일</option><option value="weekly">매주</option><option value="monthly">매월</option></select></label>
         <label class="fld">시간<input class="input" type="time" id="rf-time" value="${esc(rule ? rule.dueTime || '' : '')}" /></label></div>
       <div class="fld" id="rf-days-w">요일<div class="days" id="rf-days">${WD_ORDER.map((d) => `<button type="button" data-d="${d}" class="${days0.includes(d) ? 'on' : ''}">${WD[d]}</button>`).join('')}</div></div>
@@ -251,6 +252,19 @@ function recurForm(rule, after) {
   });
   const E = s.el;
   let kind = rule && rule.kind === 'meeting' ? 'meeting' : 'task';
+  // 업체 (v3.2.3) — 만들어지는 업무의 🏥 업체가 된다
+  let client = rule ? rule.tag || '' : '';
+  const setClient = () => {
+    const b = $('#rf-client', E);
+    b.querySelector('.client-pick-name').textContent = client || '업체 없음';
+    b.classList.toggle('on', !!client);
+  };
+  setClient();
+  $('#rf-client', E).addEventListener('click', async () => {
+    const v = await nav.pickClient(client, '반복 업무 업체 고르기');
+    if (v === null) return;
+    client = v; setClient();
+  });
   $('#rf-type', E).value = rule ? rule.ruleType : 'weekly';
   $('#rf-month', E).value = String(rule && rule.monthday ? rule.monthday : 1);
   $('#rf-prio', E).value = rule ? rule.priority : 'normal';
@@ -281,6 +295,7 @@ function recurForm(rule, after) {
     $('#rf-month-w', E).classList.toggle('hidden', t !== 'monthly');
     const m = kind === 'meeting';
     $('#rf-meet-help', E).classList.toggle('hidden', !m);
+    $('#rf-client-w', E).classList.toggle('hidden', m);
     $('#rf-title-l', E).textContent = m ? '회의 이름' : '업무 제목';
     $('#rf-title', E).placeholder = m ? '예: 팀장 주간 회의' : '예: 첫주보고_봄솔_플광';
     if (isAdmin) { $('#rf-owner-l', E).textContent = m ? '참석자' : '담당자'; $('#rf-viewers-w', E).classList.toggle('hidden', !m); }
@@ -304,6 +319,7 @@ function recurForm(rule, after) {
       title: $('#rf-title', E).value.trim(), kind, ruleType: $('#rf-type', E).value,
       weekdays: $$('#rf-days button.on', E).map((b) => Number(b.dataset.d)), skipWeekend: $('#rf-skip', E).checked,
       monthday: Number($('#rf-month', E).value), dueTime: $('#rf-time', E).value, priority: $('#rf-prio', E).value,
+      tag: kind === 'meeting' ? '' : client,
     };
     if (!data.title) return err(kind === 'meeting' ? '회의 이름을 입력하세요.' : '업무 제목을 입력하세요.');
     if (data.ruleType === 'weekly' && !data.weekdays.length) return err('요일을 하나 이상 고르세요.');

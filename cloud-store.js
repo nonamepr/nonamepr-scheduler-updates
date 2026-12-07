@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.5.2 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.5.4 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -861,6 +861,13 @@ class CloudStore {
     for (const [k, col] of Object.entries(map)) {
       if (k in patch && patch[k] !== undefined) row[col] = patch[k];
     }
+    // 업체가 바뀌는지 미리 본다 (v2.5.4) — 서버 트리거는 업체를 옮기지 않으므로 아래에서 앱이 반영한다
+    let oldTag = null;
+    if ('tag' in row) {
+      row.tag = String(row.tag || '').trim();
+      const { data: cur } = await this.sb.from('recurring_tasks').select('tag').eq('id', id).maybeSingle();
+      if (cur) oldTag = cur.tag || '';
+    }
     const sched = {};
     for (const k of ['ruleType', 'weekdays', 'weekday', 'monthday', 'skipWeekend', 'dueTime', 'kind']) {
       if (k in patch && patch[k] !== undefined) sched[k] = patch[k];
@@ -873,6 +880,12 @@ class CloudStore {
     const { data, error } = await this.sb.from('recurring_tasks').update(row).eq('id', id).select();
     check(error, '반복 규칙 수정에 실패했습니다.');
     if (!data || !data.length) throw new Error('수정할 권한이 없습니다.');
+    if (oldTag !== null && oldTag !== row.tag) {
+      // 아직 안 끝난 오늘 이후 업무의 업체도 맞춘다 (지난 업무·완료분은 그대로)
+      const { error: e2 } = await this.sb.from('tasks').update({ tag: row.tag, updated_at: new Date().toISOString() })
+        .eq('recurring_id', id).gte('date', localToday()).neq('status', 'done');
+      if (e2) console.error('반복 업무 업체 반영 실패:', e2.message);
+    }
     return rowToRule(data[0]);
   }
 
