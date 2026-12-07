@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.5.5 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.7.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -906,13 +906,23 @@ class CloudStore {
     if (!me) return 0;
     // v2.2.0: 서버 함수가 대표·함께 담당 규칙을 모두 만든다 (누가 먼저 켜든 한 번만)
     const { data: made, error: rpcErr } = await this.sb.rpc('generate_recurring_tasks');
-    if (!rpcErr) return Number(made) || 0;
+    if (!rpcErr) return (Number(made) || 0) + await this._generateHolidayTasks();
     // 서버에 아직 함수가 없으면(migration-v22.sql 적용 전) 예전처럼 앱이 만든다
     if (!/generate_recurring_tasks|PGRST202|42883|schema cache|does not exist/i.test(`${rpcErr.code} ${rpcErr.message}`)) {
       console.error('반복 업무 생성 실패:', rpcErr.message);
       return 0;
     }
     return this._generateRecurringLegacy(actorId);
+  }
+
+  // 연휴 5일 전 '연휴 진료 일정 문의' 업무 (v2.7.0) — 서버 함수가 연휴마다 한 번만 만든다.
+  // 서버에 아직 함수가 없거나(migration-holiday-tasks-20261207.sql 적용 전) 실패해도 앱은 그대로 돈다
+  async _generateHolidayTasks() {
+    try {
+      const { data, error } = await this.sb.rpc('generate_holiday_tasks');
+      if (error) return 0;
+      return Number(data) || 0;
+    } catch { return 0; }
   }
 
   async _generateRecurringLegacy(_actorId) {
@@ -1083,6 +1093,61 @@ class CloudStore {
     const m = new Map();
     for (const r of rows) m.set(r.tag, (m.get(r.tag) || 0) + 1);
     return [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
+  // 공휴일 (v2.6.0) — 서버 표 holidays [{ date, name }]. 표가 아직 없는 서버면 빈 목록,
+  // 그 밖의 오류(인터넷 끊김 등)는 던져서 화면이 지난번에 받아 둔 목록을 그대로 쓰게 한다
+  async listHolidays() {
+    const { data, error } = await this.sb.from('holidays').select('date,name').order('date');
+    if (error) {
+      if (/schema cache|does not exist|Could not find/i.test(error.message || '')) return [];
+      throw new Error(error.message || '공휴일을 불러오지 못했습니다.');
+    }
+    return (data || []).map((r) => ({ date: r.date, name: r.name }));
+  }
+
+  // 공휴일 한 줄 넣기 · 고치기 (v2.7.0) — 서버 규칙(holidays_write)이 슈퍼 관리자만 통과시킨다.
+  // data = { date, name, prevDate } — prevDate 가 있으면 그 줄을 고친다
+  async saveHoliday(_actorId, data) {
+    const date = String((data && data.date) || '');
+    const name = String((data && data.name) || '').trim();
+    const prev = String((data && data.prevDate) || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || ymd(toDate(date)) !== date) throw new Error('날짜를 골라 주세요.');
+    if (!name) throw new Error('공휴일 이름을 입력하세요.');
+    if (name.length > 30) throw new Error('이름은 30자까지 넣을 수 있습니다.');
+    const q = prev
+      ? this.sb.from('holidays').update({ date, name }).eq('date', prev).select('date,name')
+      : this.sb.from('holidays').insert({ date, name }).select('date,name');
+    const { data: rows, error } = await q;
+    if (error) {
+      if (error.code === '23505' || /duplicate key/i.test(error.message || '')) throw new Error('이미 등록된 날짜입니다. 그 줄을 수정해 주세요.');
+      if (error.code === '42501' || /row-level security|permission denied/i.test(error.message || '')) throw new Error('슈퍼 관리자만 공휴일을 바꿀 수 있습니다.');
+      throw new Error(toMessage(error, '공휴일을 저장하지 못했습니다.'));
+    }
+    if (!rows || !rows.length) throw new Error(prev ? '고치지 못했습니다. 슈퍼 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.' : '공휴일을 저장하지 못했습니다.');
+    return { date: rows[0].date, name: rows[0].name };
+  }
+  async removeHoliday(_actorId, date) {
+    const { data, error } = await this.sb.from('holidays').delete().eq('date', date).select('date');
+    check(error, '공휴일을 지우지 못했습니다.');
+    if (!data || !data.length) throw new Error('지우지 못했습니다. 슈퍼 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.');
+    return true;
+  }
+  // 다가오는 연휴와 '연휴 진료 일정 문의' 업무 날짜 (앞으로 1년) — 서버 함수 holiday_plan 이 계산한다.
+  // 서버에 아직 함수가 없으면 null (화면이 '준비 전'으로 보여 준다)
+  async holidayPlan() {
+    const today = localToday();
+    const { data, error } = await this.sb.rpc('holiday_plan', { p_from: addDays(today, 1), p_to: addDays(today, 365) });
+    if (error) {
+      if (/holiday_plan|PGRST202|42883|schema cache|does not exist|Could not find/i.test(`${error.code} ${error.message}`)) return null;
+      throw new Error(toMessage(error, '연휴 목록을 불러오지 못했습니다.'));
+    }
+    let runs = [];
+    try { runs = (await this.sb.from('holiday_task_runs').select('run_start,run_end')).data || []; } catch { runs = []; }
+    return (data || []).map((r) => ({
+      start: r.run_start, end: r.run_end, days: Number(r.days) || 0, name: r.name || '', taskDate: r.task_date,
+      made: runs.some((x) => x.run_start <= r.run_end && x.run_end >= r.run_start),
+    }));
   }
 
   async listTags() {

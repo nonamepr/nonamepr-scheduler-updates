@@ -1,9 +1,10 @@
-// 더보기 (휴대폰) — 알림 · 휴대폰 알림 켜기 · 반복 업무 · 심의 관리 · 팀 휴가 · 검색 · 지난 미완료 · 비밀번호 · 로그아웃
+// 더보기 (휴대폰) — 알림 · 휴대폰 알림 켜기 · 반복 업무 · 심의 관리 · 팀 휴가 · 공휴일 관리 · 검색 · 지난 미완료 · 비밀번호 · 로그아웃
 
 import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
-} from './core.js?v=3.2.4';
+  holidays, loadHolidays,
+} from './core.js?v=3.4.0';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
@@ -19,7 +20,7 @@ nav.moreTab = async () => {
 };
 
 const MENU = {
-  notif: () => openNotifs(), recur: () => openRecur(), reviews: () => openReviews(), leaves: () => openLeaves(),
+  notif: () => openNotifs(), recur: () => openRecur(), reviews: () => openReviews(), leaves: () => openLeaves(), holidays: () => openHolidays(),
   search: () => openSearch(), overdue: () => openOverdue(), pw: () => changePw(),
   reload: async () => {
     try { const r = await navigator.serviceWorker?.getRegistration(); if (r) await r.update(); } catch {}
@@ -533,6 +534,92 @@ function openLeaves() {
 }
 
 // ---------- 🔍 업무 검색 ----------
+// ---------- 🎌 공휴일 관리 (v3.4.0 — PC v2.7.0 과 같게) ----------
+// 보기는 누구나, 넣기 · 고치기 · 지우기는 슈퍼 관리자만. 위쪽에 다가오는 연휴와 '연휴 진료 일정 문의' 업무 날짜를 보여 준다
+const hdDay = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}(${WD[parseDate(s).getDay()]})`;
+function openHolidays() {
+  const sup = !!state.me.isSuper;
+  let year = new Date().getFullYear();
+  openPage({
+    title: '공휴일 관리',
+    right: sup ? [{ label: '+ 추가', onClick: () => holidayForm(null, changed) }] : null,
+    build: (body) => {
+      body.innerHTML = `<p class="hint">달력에 빨갛게 표시되는 날입니다. 임시공휴일 · 선거일이 생기면 여기서 추가하세요.${sup ? '' : ' 슈퍼 관리자만 바꿀 수 있습니다.'}</p>
+        <section class="sec hd-plan"><h3>연휴 전 자동 업무</h3>
+          <p class="hint">연휴(공휴일이 낀 3일 이상 쉬는 날) 5일 전에 <b>연휴 진료 일정 문의</b> 업무가 김영웅 · 허운경 님 스케줄에 자동으로 들어갑니다. 5일 전이 쉬는 날이면 다음 영업일에 넣습니다.</p>
+          <div id="hd-plan"></div></section>
+        <div class="hd-year"><button class="icon-btn" id="hd-prev" aria-label="지난해">‹</button><b id="hd-year"></b><button class="icon-btn" id="hd-next" aria-label="다음 해">›</button></div>
+        <div id="hd-list"></div>`;
+      $('#hd-prev', body).addEventListener('click', () => { year--; draw(); });
+      $('#hd-next', body).addEventListener('click', () => { year++; draw(); });
+      loadHolidays(true).then(() => { draw(); drawPlan(); });
+    },
+  });
+  function draw() {
+    const box = $('#hd-list');
+    if (!box) return;
+    $('#hd-year').textContent = `${year}년`;
+    const rows = Object.entries(holidays.map).filter(([d]) => d.startsWith(year + '-')).sort((a, b) => a[0].localeCompare(b[0]));
+    box.innerHTML = rows.length ? '' : '<p class="empty">이 해에는 등록된 공휴일이 없습니다.</p>';
+    for (const [date, name] of rows) {
+      const row = document.createElement('div');
+      row.className = 'rrow hd-row';
+      row.dataset.date = date;
+      row.innerHTML = `<${sup ? 'button' : 'div'} class="rrow-main"><span class="row-title"><span class="hd-date">${esc(hdDay(date))}</span> ${esc(name)}</span></${sup ? 'button' : 'div'}>${sup ? '<span class="hd-go">›</span>' : ''}`;
+      if (sup) row.querySelector('.rrow-main').addEventListener('click', () => holidayForm({ date, name }, changed));
+      box.appendChild(row);
+    }
+  }
+  async function drawPlan() {
+    const box = $('#hd-plan');
+    if (!box) return;
+    let plan;
+    try { plan = await api.b.holidayPlan(actor()); } catch (err) { box.innerHTML = `<p class="hint">${esc(cleanErr(err))}</p>`; return; }
+    if (plan === null) { box.innerHTML = '<p class="hint">서버 준비 전입니다. 서버 적용이 끝나면 여기에 다가오는 연휴가 보입니다.</p>'; return; }
+    if (!plan.length) { box.innerHTML = '<p class="hint">앞으로 1년 안에 등록된 연휴가 없습니다.</p>'; return; }
+    box.innerHTML = plan.slice(0, 5).map((r) => `<div class="hd-plan-row${r.made ? ' made' : ''}">
+        <span><b>${esc(r.name || '연휴')}</b> ${esc(hdDay(r.start))} ~ ${esc(hdDay(r.end))} · ${r.days}일</span>
+        <span class="hd-plan-task">${r.made ? '문의 업무 만듦 ✓' : '문의 업무 ' + esc(hdDay(r.taskDate))}</span></div>`).join('');
+  }
+  async function changed(date) {
+    if (date) year = Number(date.slice(0, 4));
+    await loadHolidays(true);
+    draw(); drawPlan(); nav.refreshView();
+  }
+}
+
+function holidayForm(h, after) {
+  const s = sheet({
+    title: h ? '공휴일 수정' : '공휴일 추가',
+    html: `<label class="fld">날짜<input class="input" type="date" id="hf-date" value="${esc(h ? h.date : '')}" /></label>
+      <label class="fld">이름<input class="input" id="hf-name" maxlength="30" placeholder="예: 임시공휴일" value="${esc(h ? h.name : '')}" /></label>
+      <p class="err hidden" id="hf-err"></p>
+      <div class="sheet-btns">${h ? '<button class="btn danger-ghost" data-a="del">삭제</button>' : ''}<button class="btn ghost" data-a="no">취소</button><button class="btn primary" data-a="ok">${h ? '저장' : '추가'}</button></div>`,
+  });
+  const E = s.el;
+  const err = (m) => { $('#hf-err', E).textContent = m; $('#hf-err', E).classList.remove('hidden'); };
+  E.querySelector('[data-a="no"]').onclick = () => s.close();
+  E.querySelector('[data-a="ok"]').onclick = async () => {
+    const date = $('#hf-date', E).value;
+    const name = $('#hf-name', E).value.trim();
+    if (!date) return err('날짜를 골라 주세요.');
+    if (!name) return err('공휴일 이름을 입력하세요.');
+    try {
+      await api.b.saveHoliday(actor(), { date, name, prevDate: h ? h.date : '' });
+      s.close();
+      toast(h ? '수정했습니다' : '추가했습니다');
+      after(date);
+    } catch (e) { err(cleanErr(e)); }
+  };
+  const del = E.querySelector('[data-a="del"]');
+  if (del) del.onclick = async () => {
+    s.close();
+    if (!(await confirmSheet(`${hdDay(h.date)} "${h.name}" 공휴일을 삭제할까요?\n달력의 빨간 표시가 없어집니다.`, { ok: '삭제', danger: true }))) return;
+    try { await api.b.removeHoliday(actor(), h.date); toast('삭제했습니다'); } catch (e) { toast(cleanErr(e), true); }
+    after();
+  };
+}
+
 function openSearch() {
   openPage({
     title: '업무 검색',

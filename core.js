@@ -1,7 +1,7 @@
 // 휴대폰 웹앱 공용 부품 — 상태 · 날짜 · 화면 도구(알림창·확인창·입력창·페이지) · 담당자 고르기
 // 서버 조회·저장은 PC 와 같은 코드(cloud-store.js)를 api 로 쓴다.
 
-export const APP_VERSION = '3.2.4';  // 바꾸면 npm run web 이 파일 주소의 ?v= 도 맞춘다
+export const APP_VERSION = '3.4.0';  // 바꾸면 npm run web 이 파일 주소의 ?v= 도 맞춘다
 export const WD = ['일', '월', '화', '수', '목', '금', '토'];
 
 export const state = {
@@ -49,6 +49,21 @@ export function cleanErr(e) {
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return '인터넷 연결을 확인해 주세요.';
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || '문제가 생겼습니다.';
 }
+// 공휴일 (v3.3.0 — PC v2.6.0 과 같게): 서버 표 holidays → { 날짜: 이름 }. 마지막으로 받은 목록을 기기에 남겨 바로 보이게, 6시간마다 다시 받음
+export const holidays = { map: {}, at: 0 };
+try { holidays.map = JSON.parse(localStorage.getItem('holidays') || '{}') || {}; } catch { holidays.map = {}; }
+export async function loadHolidays(force) {
+  if (!force && holidays.at && Date.now() - holidays.at < 6 * 60 * 60 * 1000) return;
+  try {
+    const list = await api.b.listHolidays();
+    if (!Array.isArray(list)) return;
+    holidays.map = Object.fromEntries(list.map((h) => [h.date, h.name]));
+    holidays.at = Date.now();
+    localStorage.setItem('holidays', JSON.stringify(holidays.map));
+  } catch { /* 못 받으면 지난번 목록 그대로 */ }
+}
+export const holidayOf = (ds) => holidays.map[ds] || '';
+
 export const PRIO = { high: '높음', normal: '보통', low: '낮음' };
 export const STAT = { todo: '할 일', doing: '진행중', done: '완료' };
 // 휴가: 정확히 이 단어일 때만 (예: "연차 정산 보고서" 는 일반 업무)

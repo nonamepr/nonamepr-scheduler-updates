@@ -6,10 +6,11 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, fmt, todayStr, parseDate, addDays, dateLabel, cleanErr,
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
-} from './core.js?v=3.2.4';
-import './insp.js?v=3.2.4';
-import './meet.js?v=3.2.4';
-import './more.js?v=3.2.4';
+  loadHolidays, holidayOf,
+} from './core.js?v=3.4.0';
+import './insp.js?v=3.4.0';
+import './meet.js?v=3.4.0';
+import './more.js?v=3.4.0';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -28,7 +29,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.2.4'),
+    import('./cloud-store.js?v=3.4.0'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -187,7 +188,9 @@ async function renderToday() {
   const d = parseDate(state.date);
   const isToday = state.date === todayStr();
   $('#t-big').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일`;
-  $('#t-sub').textContent = `${d.getFullYear()}년 ${WD[d.getDay()]}요일${isToday ? ' · 오늘' : ''}`;
+  await loadHolidays();
+  const hol = holidayOf(state.date);   // 공휴일 (v3.3.0): '2026년 금요일 · 성탄절 · 오늘'
+  $('#t-sub').innerHTML = `${d.getFullYear()}년 ${WD[d.getDay()]}요일${hol ? ` · <span class="hol">${esc(hol)}</span>` : ''}${isToday ? ' · 오늘' : ''}`;
   $('#t-today').classList.toggle('hidden', isToday);
   $('#t-owner-row').classList.toggle('hidden', state.visible.length <= 1);
   $('#t-owner').innerHTML = ownerOptions(state.owner);
@@ -348,6 +351,7 @@ async function renderCal() {
   const start = new Date(first); start.setDate(1 - first.getDay());
   const from = fmt(start.getFullYear(), start.getMonth(), start.getDate());
   const to = addDays(from, 41);
+  await loadHolidays();
   try { calTasks = await api.b.listTasks({ actorId: actor(), ownerId: state.owner, from, to }); }
   catch (err) { calTasks = []; toast(cleanErr(err), true); }
   const byDate = {};
@@ -364,8 +368,10 @@ async function renderCal() {
     cell.className = 'c-cell' + (d.getMonth() !== state.calM ? ' other' : '') + (d.getDay() === 0 ? ' sun' : d.getDay() === 6 ? ' sat' : '')
       + (ds === today ? ' today' : '') + (ds === state.calSel ? ' sel' : '');
     cell.dataset.date = ds;
+    const hol = holidayOf(ds);   // 공휴일 (v3.3.0): 날짜를 빨갛게 + 이름 (칸이 좁아 '대체공휴일(…)'은 '대체'로 — 전체 이름은 아래 날짜 제목에)
+    if (hol) cell.classList.add('hol');
     const shown = list.slice(0, 3);
-    cell.innerHTML = `<span class="c-num">${d.getDate()}</span>
+    cell.innerHTML = `<span class="c-num">${d.getDate()}${hol ? `<i class="c-hol">${esc(hol.startsWith('대체공휴일') ? '대체' : hol)}</i>` : ''}</span>
       ${shown.map((t) => `<span class="c-bar ${isLeave(t.title) ? 'leave' : 'p-' + t.priority}${t.status === 'done' ? ' done' : ''}">${esc(t.title)}</span>`).join('')}
       ${list.length > 3 ? `<span class="c-more">+${list.length - 3}</span>` : ''}`;
     cell.addEventListener('click', () => { state.calSel = ds; renderCalDay(); for (const c of $$('.c-cell')) c.classList.toggle('sel', c.dataset.date === ds); });
@@ -376,7 +382,8 @@ async function renderCal() {
 
 function renderCalDay() {
   const ds = state.calSel;
-  $('#c-day-title').textContent = dateLabel(ds) + (ds === todayStr() ? ' · 오늘' : '');
+  const hol = holidayOf(ds);
+  $('#c-day-title').innerHTML = esc(dateLabel(ds)) + (hol ? ` · <span class="hol">${esc(hol)}</span>` : '') + (ds === todayStr() ? ' · 오늘' : '');
   const day = calTasks.filter((t) => t.date === ds);
   renderTaskList($('#c-day-list'), doneLast(day), { emptyText: '이 날은 업무가 없습니다.', onChange: () => renderCal() });
 }
