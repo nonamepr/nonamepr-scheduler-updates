@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.7.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.8.3 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -85,6 +85,8 @@ const noClientCol = (e) => !!e && /client/.test(e.message || '') && /schema cach
 // '기타_한음_키워드리스팅' → 업체 한음신경정신과한의원 / 제목 '기타_키워드리스팅'
 // 앞 두 칸만 본다. 칸이 업체 이름과 같거나, 아래 별칭이거나, 업체 이름의 앞부분과 같고 그런 업체가 하나뿐일 때만.
 // 마지막 칸(본문)은 업체로 보지 않는다. 자동 업무(점검_·회의_·심의…)는 건드리지 않는다.
+// 밑줄 없이 '끗한의원 플광 보고서' 처럼 띄어 써도 된다 (v2.8.3): 맨 앞이 업체 이름이거나, 병원 꼬리말을 뗀 이름(선우 · 메디람)이거나, 별칭일 때만.
+//   '강남 회의' · '서울 출장' 처럼 이름의 앞부분과만 같은 말은 업체로 보지 않는다. weak = 줄임말로 찾음 → 이미 다른 업체를 골라 두었으면 그대로 둔다.
 // ※ store.js 와 cloud-store.js 에 같은 코드 — 한쪽만 고치지 말 것
 const CLIENT_ALIASES = {
   '튼튼': '튼튼한방병원', '1튼튼': '튼튼한방병원', '동탄1': '튼튼한방병원', '동탄1튼튼': '튼튼한방병원',
@@ -92,9 +94,10 @@ const CLIENT_ALIASES = {
   '산청': '동의보감한의원', '뇌편': '강남뇌편한의원', '스디치': '스마일디자인치과병원',
 };
 const TITLE_SYSTEM_HEADS = ['점검', '회의', '심의연장확인', '심의종료', '랜딩갱신준비', '랜딩갱신'];
+const TITLE_LEAVES = ['휴가', '연차', '반차', '월차', '오전반차', '오후반차'];   // 남는 제목이 이것뿐이면 휴가로 잡히므로 옮기지 않는다
 function clientFromTitle(title, names) {
   const parts = String(title || '').split('_');
-  if (parts.length < 2 || TITLE_SYSTEM_HEADS.includes(parts[0].trim())) return null;
+  if (TITLE_SYSTEM_HEADS.includes(parts[0].trim())) return null;
   const norm = (s) => String(s).replace(/\s+/g, '').toLowerCase();
   const list = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))];
   const find = (seg) => {
@@ -111,6 +114,22 @@ function clientFromTitle(title, names) {
     if (!client) continue;
     const rest = parts.filter((_, j) => j !== i).join('_').trim();
     return rest ? { client, title: rest } : null;
+  }
+  // 띄어 쓴 제목
+  const shorts = (n) => {
+    const a = norm(String(n).replace(/\(주\)|㈜|주식회사/g, '').replace(/\s+\S+점$/, '')), b = a.replace(/(한방병원|한의원|치과의원|치과병원|병원|의원|치과)$/, '');
+    return [a, b, b.replace(/(신경정신과|신경과|디자인|여성)$/, '')].filter((x) => x.length >= 2);
+  };
+  const text = String(title || '').trim().replace(/^[[(【]\s*([^\])】]+?)\s*[\])】]/, '$1 ');
+  const words = [...text.matchAll(/[^\s\-–/:·,|]+/g)];
+  for (let n = Math.min(3, words.length - 1); n >= 1; n--) {
+    const end = words[n - 1].index + words[n - 1][0].length, seg = norm(text.slice(0, end));
+    const rest = text.slice(end).replace(/^[\s\-–/:·,|_]+/, '').trim();
+    if (!rest || TITLE_LEAVES.includes(rest)) continue;
+    const exact = list.find((x) => norm(x) === seg);
+    if (exact) return { client: exact, title: rest };
+    const alias = CLIENT_ALIASES[seg], hits = alias ? [alias] : list.filter((x) => shorts(x).includes(seg));
+    if (hits.length === 1) return { client: hits[0], title: rest, weak: true };
   }
   return null;
 }
@@ -1226,9 +1245,9 @@ class CloudStore {
     if (!title) throw new Error('업무 제목을 입력하세요.');
     let tag = String(task.tag || '').trim();
     // 제목 속 병원 줄임말 → 업체 (v2.5.2)
-    if (title.includes('_')) {
+    if (/[\s_]/.test(title)) {
       const hit = clientFromTitle(title, await this._clientNames());
-      if (hit) { title = hit.title; tag = hit.client; }
+      if (hit && !(hit.weak && tag && tag !== hit.client)) { title = hit.title; tag = hit.client; }
     }
 
     const ownerId = me.isAdmin && task.ownerId ? task.ownerId : me.id;
@@ -1260,9 +1279,11 @@ class CloudStore {
       if (k in patch && patch[k] !== undefined) row[col] = patch[k];
     }
     // 제목을 고칠 때도 병원 줄임말이 있으면 업체로 옮긴다 (v2.5.2)
-    if (typeof row.title === 'string' && row.title.includes('_')) {
+    if (typeof row.title === 'string' && /[\s_]/.test(row.title)) {
       const hit = clientFromTitle(row.title, await this._clientNames());
-      if (hit) { row.title = hit.title; row.tag = hit.client; }
+      let now = row.tag;
+      if (hit && hit.weak && now === undefined) { const { data: cur } = await this.sb.from('tasks').select('tag').eq('id', id).maybeSingle(); now = cur ? cur.tag : ''; }
+      if (hit && !(hit.weak && now && now !== hit.client)) { row.title = hit.title; row.tag = hit.client; }
     }
     if ('coOwnerIds' in patch && patch.coOwnerIds !== undefined) {
       row.co_owner_ids = cleanIds(patch.coOwnerIds, patch.ownerId);

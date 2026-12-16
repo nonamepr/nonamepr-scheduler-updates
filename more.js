@@ -4,7 +4,7 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
   holidays, loadHolidays,
-} from './core.js?v=3.4.0';
+} from './core.js?v=3.4.1';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
@@ -57,18 +57,27 @@ export async function openNotifs() {
       const who = ub[n.actorId];
       const row = document.createElement('button');
       row.className = 'notif' + (n.readAt ? ' read' : '');
-      row.innerHTML = `<span class="avatar">${esc((who ? who.name : '?').slice(0, 1))}</span>
-        <span class="notif-main"><span class="notif-top"><b>${esc(who ? who.name : '누군가')}</b> ${n.kind === 'reaction' ? `님이 회원님 댓글에 <span class="notif-emoji">${esc(n.emoji || '👍')}</span> 를 남겼습니다` : '님이 회원님을 불렀습니다'} <span class="muted">${timeAgo(n.createdAt)}</span></span>
+      row.innerHTML = `<span class="avatar">${n.kind === 'portal' ? '📋' : esc((who ? who.name : '?').slice(0, 1))}</span>
+        <span class="notif-main"><span class="notif-top">${n.kind === 'portal' ? '<b>📋 현황판 알림</b>' : `<b>${esc(who ? who.name : '누군가')}</b>`} ${n.kind === 'portal' ? '' : n.kind === 'reaction' ? `님이 회원님 댓글에 <span class="notif-emoji">${esc(n.emoji || '👍')}</span> 를 남겼습니다` : '님이 회원님을 불렀습니다'} <span class="muted">${timeAgo(n.createdAt)}</span></span>
         <span class="notif-card">${esc(n.title)}</span><span class="notif-body">${esc(n.body)}</span></span>
         ${n.readAt ? '' : '<span class="dot"></span>'}`;
       row.addEventListener('click', async () => {
+        if (n.kind === 'portal') window.open(portalUrl(n.title), '_blank', 'noopener');   // 현황판 알림은 현황판의 그 화면으로 (누른 순간 열어야 휴대폰이 막지 않는다)
         try { await api.b.markNotificationsRead(actor(), [n.id]); } catch {}
+        if (n.kind === 'portal') { row.classList.add('read'); const d = row.querySelector('.dot'); if (d) d.remove(); }
         nav.refreshBadge();
         if (n.inspectionId) nav.openInspCard(n.inspectionId, { focus: 'comments' });
       });
       body.appendChild(row);
     }
   }
+}
+// 현황판 알림의 제목 → 갈 화면 (PC 앱 src/portal-window.js 의 notiView 와 같은 규칙)
+function portalUrl(title) {
+  const t = String(title || '');
+  const v = /^(결제|급여) /.test(t) ? 'money' : /^세금계산서/.test(t) ? 'payments' : /^계약 타임라인/.test(t) ? 'contracts' : /^(할 일 특이사항|CS 전달 메모|재계약 여부 확인)/.test(t) ? 'todos'
+    : /^VPN/.test(t) ? 'vpn' : /^(미노출|로직 테스트)/.test(t) ? 'miss' : /댓글 작업|^카페 일정/.test(t) ? 'cafe' : 'dashboard';
+  return 'https://portal.nonamepr.co.kr/#' + v;
 }
 nav.openNotifs = openNotifs;
 
