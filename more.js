@@ -4,14 +4,14 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
   holidays, loadHolidays,
-} from './core.js?v=3.5.0';
+} from './core.js?v=3.6.0';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {
   const me = state.me;
-  const role = me.isSuper ? '슈퍼 관리자' : me.isAdmin ? '관리자' : '담당자';
+  const role = me.isSuper ? ' · 대표 관리자' : '';   // 대표 관리자 말고는 등급 이름이 없다 (v3.6.0)
   $('#mo-me').innerHTML = `<span class="avatar big">${esc(me.name.slice(0, 1))}</span>
-    <div><b>${esc(me.name)}</b><div class="muted">${esc(me.loginId || '')} · ${role}</div></div>`;
+    <div><b>${esc(me.name)}</b><div class="muted">${esc(me.loginId || '')}${role}</div></div>`;
   let unread = 0;
   try { unread = (await api.b.listNotifications(actor(), { onlyUnread: true, limit: 100 })).length; } catch {}
   $('#mo-notif-n').textContent = unread ? String(unread) : '';
@@ -240,7 +240,7 @@ export function openRecur() {
 nav.openRecur = openRecur;
 
 function recurForm(rule, after) {
-  const isAdmin = state.me.isAdmin;
+  const isAdmin = true;   // 담당자 고르기 — 이제 누구나 (v3.6.0)
   const days0 = rule ? (rule.weekdays && rule.weekdays.length ? rule.weekdays : [rule.weekday]).map(Number) : [1];
   const s = sheet({
     title: rule ? '반복 업무 수정' : '반복 업무 등록',
@@ -553,7 +553,7 @@ function openHolidays() {
     title: '공휴일 관리',
     right: sup ? [{ label: '+ 추가', onClick: () => holidayForm(null, changed) }] : null,
     build: (body) => {
-      body.innerHTML = `<p class="hint">달력에 빨갛게 표시되는 날입니다. 임시공휴일 · 선거일이 생기면 여기서 추가하세요.${sup ? '' : ' 슈퍼 관리자만 바꿀 수 있습니다.'}</p>
+      body.innerHTML = `<p class="hint">달력에 빨갛게 표시되는 날입니다. 임시공휴일 · 선거일이 생기면 여기서 추가하세요.${sup ? '' : ' 대표 관리자만 바꿀 수 있습니다.'}</p>
         <section class="sec hd-plan"><h3>연휴 전 자동 업무</h3>
           <p class="hint">연휴(공휴일이 낀 3일 이상 쉬는 날) 5일 전에 <b>연휴 진료 일정 문의</b> 업무가 김영웅 · 허운경 님 스케줄에 자동으로 들어갑니다. 5일 전이 쉬는 날이면 다음 영업일에 넣습니다.</p>
           <div id="hd-plan"></div></section>

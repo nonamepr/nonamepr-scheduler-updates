@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.9.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.9.2 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -391,16 +391,9 @@ class CloudStore {
   }
 
   // 화면 표시용 판단(읽기전용 여부 등). 실제 차단은 DB의 RLS가 한다.
-  _canManage(ownerId) {
-    const me = this.user;
-    if (!me) return false;
-    if (ownerId === me.id || me.isSuper) return true;
-    if (me.isAdmin) {
-      const owner = this._userCache && this._userCache[ownerId];
-      // 상대가 관리자급이면 관리 불가 (정보가 없으면 보수적으로 불가)
-      return owner ? !owner.isAdmin : false;
-    }
-    return false;
+  // v2.9.2: 팀원이면 누구의 업무든 고치고 · 시킬 수 있다 (서버의 can_manage 도 같게 바꿨다)
+  _canManage(_ownerId) {
+    return !!this.user;
   }
 
   // ---------- 연결 확인 ----------
@@ -915,11 +908,11 @@ class CloudStore {
       skipWeekend: d.skipWeekend, dueTime: d.dueTime, kind: d.kind });
     if (f.rule_type === 'weekly' && !f.weekdays.length) throw new Error('요일을 하나 이상 고르세요.');
     if (f.rule_type === 'monthly' && !(f.monthday >= 1 && f.monthday <= 31)) throw new Error('날짜(1~31)를 입력하세요.');
-    const ownerId = me.isAdmin && d.ownerId ? d.ownerId : me.id;
+    const ownerId = d.ownerId || me.id;
 
     const row = {
       owner_id: ownerId,
-      co_owner_ids: me.isAdmin ? cleanIds(d.coOwnerIds, ownerId) : [],
+      co_owner_ids: cleanIds(d.coOwnerIds, ownerId),
       viewer_ids: d.kind === 'meeting' ? cleanIds(d.viewerIds, ownerId).filter((x) => !(d.coOwnerIds || []).includes(x)) : [],
       title,
       notes: d.notes || '',
@@ -1251,16 +1244,16 @@ class CloudStore {
     const { data: rows, error } = await q;
     if (error) {
       if (error.code === '23505' || /duplicate key/i.test(error.message || '')) throw new Error('이미 등록된 날짜입니다. 그 줄을 수정해 주세요.');
-      if (error.code === '42501' || /row-level security|permission denied/i.test(error.message || '')) throw new Error('슈퍼 관리자만 공휴일을 바꿀 수 있습니다.');
+      if (error.code === '42501' || /row-level security|permission denied/i.test(error.message || '')) throw new Error('대표 관리자만 공휴일을 바꿀 수 있습니다.');
       throw new Error(toMessage(error, '공휴일을 저장하지 못했습니다.'));
     }
-    if (!rows || !rows.length) throw new Error(prev ? '고치지 못했습니다. 슈퍼 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.' : '공휴일을 저장하지 못했습니다.');
+    if (!rows || !rows.length) throw new Error(prev ? '고치지 못했습니다. 대표 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.' : '공휴일을 저장하지 못했습니다.');
     return { date: rows[0].date, name: rows[0].name };
   }
   async removeHoliday(_actorId, date) {
     const { data, error } = await this.sb.from('holidays').delete().eq('date', date).select('date');
     check(error, '공휴일을 지우지 못했습니다.');
-    if (!data || !data.length) throw new Error('지우지 못했습니다. 슈퍼 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.');
+    if (!data || !data.length) throw new Error('지우지 못했습니다. 대표 관리자만 바꿀 수 있고, 이미 지워진 날짜일 수 있습니다.');
     return true;
   }
   // 다가오는 연휴와 '연휴 진료 일정 문의' 업무 날짜 (앞으로 1년) — 서버 함수 holiday_plan 이 계산한다.
@@ -1361,8 +1354,8 @@ class CloudStore {
       if (hit && !(hit.weak && tag && tag !== hit.client)) { title = hit.title; tag = hit.client; }
     }
 
-    const ownerId = me.isAdmin && task.ownerId ? task.ownerId : me.id;
-    const coOwnerIds = me.isAdmin ? cleanIds(task.coOwnerIds, ownerId) : [];
+    const ownerId = task.ownerId || me.id;
+    const coOwnerIds = cleanIds(task.coOwnerIds, ownerId);
     const row = {
       owner_id: ownerId,
       co_owner_ids: coOwnerIds,

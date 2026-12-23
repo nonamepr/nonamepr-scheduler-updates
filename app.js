@@ -7,10 +7,10 @@ import {
   PRIO, STAT, isLeave, userById, canManage, coOf, ownerIdsOf, ownerNames, canEditTask, assignerOf,
   toast, confirmSheet, inputSheet, pickSheet, openPage, closeAllPages, ownerPicker, ownerOptions, nav, debounce,
   loadHolidays, holidayOf,
-} from './core.js?v=3.5.0';
-import './insp.js?v=3.5.0';
-import './meet.js?v=3.5.0';
-import './more.js?v=3.5.0';
+} from './core.js?v=3.6.0';
+import './insp.js?v=3.6.0';
+import './meet.js?v=3.6.0';
+import './more.js?v=3.6.0';
 
 const SUPABASE_URL = 'https://zqtzyckacbogwicrjshi.supabase.co';
 // 공개를 전제로 한 키입니다. 실제 접근 통제는 데이터베이스 권한 규칙(RLS)이 합니다.
@@ -29,7 +29,7 @@ async function connect() {
   }
   const [{ createClient }, { defineCloudStore }] = await Promise.all([
     import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'),
-    import('./cloud-store.js?v=3.5.0'),
+    import('./cloud-store.js?v=3.6.0'),
   ]);
   const CloudStore = defineCloudStore({
     '@supabase/supabase-js': { createClient },
@@ -120,14 +120,9 @@ async function onLoggedIn(user) {
   openFromHash();
 }
 
-// 내가 볼 수 있는 사람 (PC 와 같은 규칙: 슈퍼=전원 / 관리자=본인+담당자+보기권한 / 담당자=본인+보기권한)
+// 내가 볼 수 있는 사람 — v3.6.0(PC v2.9.2) 부터 누구나 전원. 등급은 대표 관리자(isSuper) 하나만 남았다
 async function visibleUsers() {
-  if (state.me.isSuper) return state.users;
-  let grants = [];
-  try { grants = await api.b.listGrantsFor(actor()); } catch {}
-  const ids = new Set([actor(), ...grants.map((g) => g.ownerId)]);
-  if (state.me.isAdmin) for (const u of state.users) if (!u.isAdmin && !u.isSuper) ids.add(u.id);
-  return state.users.filter((u) => ids.has(u.id));
+  return state.users;
 }
 
 // ---------- 탭 ----------
@@ -288,7 +283,7 @@ $('#t-client').addEventListener('click', async () => {
 });
 
 export async function addTask(date, title, tag = '') {
-  const owner = state.owner && state.owner !== 'all' && state.me.isAdmin && canManage(state.owner) ? state.owner : actor();
+  const owner = state.owner && state.owner !== 'all' && canManage(state.owner) ? state.owner : actor();
   try {
     await api.b.createTask({ actorId: actor(), ownerId: owner, title, date, priority: 'normal', status: 'todo', tag: tag || '' });
     if (owner !== actor()) toast(`${ownerNames([owner])} 님 일정에 넣었습니다`);
@@ -409,7 +404,7 @@ export async function openTask(id, force = false) {
   const canDel = t.canDelete !== undefined ? !!t.canDelete : !ro;
   const asg = assignerOf(t);
   const ids = ownerIdsOf(t);
-  const editOwners = state.me.isAdmin && canManage(t.ownerId);
+  const editOwners = canManage(t.ownerId);
   let delTask = null;   // 아래 build 안에서 채운다 (오른쪽 위 '삭제' 버튼이 부른다)
   openPage({
     title: '업무 상세',
