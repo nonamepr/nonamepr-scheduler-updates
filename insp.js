@@ -4,7 +4,7 @@
 import {
   WD, state, api, actor, $, $$, esc, todayStr, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, pickSheet, sheet, openPage, ownerPicker, nav,
-} from './core.js?v=3.4.1';
+} from './core.js?v=3.5.0';
 
 const MEDIA_ORDER = ['파워링크', '파워컨텐츠', '카카오', '플레이스 광고', '유튜브', '구글광고', '블로그', '당근마켓', 'sns광고'];
 const EMOJIS = ['👍', '✅', '👀', '🙏', '❤️', '😂'];
@@ -13,6 +13,11 @@ const CMT_MORE = 5;    // '더 보기' 한 번에 5개씩
 const MAX_FILE = 50 * 1024 * 1024;
 
 const ui = { search: '', media: 'all', day: 'all', status: 'active' };
+// 점검 담당 이름들 (v3.5.0 — PC v2.8.9 와 같게: 손으로 적던 '담당자' 칸은 없앴다)
+function ownerNamesOf(c) {
+  const by = Object.fromEntries((state.users || []).map((u) => [u.id, u.name]));
+  return [c.checkOwner, ...(c.checkCoOwners || [])].filter(Boolean).map((id) => by[id]).filter(Boolean).join(', ');
+}
 
 // ---------- 목록 ----------
 export async function loadInsp(force = false) {
@@ -53,7 +58,7 @@ function renderList() {
     if (ui.day === 'none' && c.checkWeekday !== null && c.checkWeekday !== undefined) return false;
     if (/^\d$/.test(ui.day) && c.checkWeekday !== Number(ui.day)) return false;
     if (ui.search) {
-      const hay = `${c.name} ${c.clinic} ${c.media} ${c.managers} ${c.keyNotes} ${c.csNotes} ${c.body}`.toLowerCase();
+      const hay = `${c.name} ${c.clinic} ${c.media} ${ownerNamesOf(c)} ${c.keyNotes} ${c.csNotes} ${c.body}`.toLowerCase();
       if (!hay.includes(ui.search)) return false;
     }
     return true;
@@ -77,7 +82,7 @@ function renderList() {
       const row = document.createElement('button');
       row.className = 'row' + (c.active ? '' : ' off') + (c.active && c.checkWeekday === wd ? ' today' : '');
       row.dataset.id = c.id;
-      const meta = [c.managers && `담당 ${c.managers}`, c.budget && `월 ${c.budget}`].filter(Boolean).join(' · ');
+      const who = ownerNamesOf(c), meta = [who && `담당 ${who}`, c.budget && `월 ${c.budget}`].filter(Boolean).join(' · ');
       row.innerHTML = `<span class="row-main"><span class="row-title">${esc(c.name)}</span><span class="row-meta">${esc(meta)}</span></span>
         <span class="pill ${none ? 'none' : ''}">${none ? '요일 없음' : '매주 ' + WD[c.checkWeekday]}</span>`;
       row.addEventListener('click', () => openCard(c.id));
@@ -277,7 +282,8 @@ export async function openCard(id, opts = {}) {
       none ? '<span class="chip none">점검 요일 없음</span>' : `<span class="chip day">매주 ${WD[c.checkWeekday]}요일 점검</span>`,
       c.active ? '' : '<span class="chip off">종료</span>',
     ].filter(Boolean).join('');
-    $('#ic-props-sum', B).textContent = [c.managers && `담당 ${c.managers}`, c.budget && `월 ${c.budget}`].filter(Boolean).join(' · ');
+    const who = ownerNamesOf(c);
+    $('#ic-props-sum', B).textContent = [clientName() && `🏥 ${clientName()}`, who && `담당 ${who}`, c.budget && `월 ${c.budget}`].filter(Boolean).join(' · ');
     page.setTitle(c.name);
   }
 
@@ -285,11 +291,11 @@ export async function openCard(id, opts = {}) {
   function renderProps() {
     const c = cur.card;
     const F = [
-      ['name', '🏷 카드 이름', 'text'], ['media', '📡 매체', 'text'], ['clinic', '🏥 병원명', 'text'], ['managers', '👤 담당자', 'text'],
-      ['checkWeekday', '🔁 점검 요일', 'weekday'], ['owners', '🙋 점검 담당', 'owners'], ['budget', '💰 월 예산', 'text'],
-      ['renewOn', '📆 재계약일', 'date'], ['reviewEndOn', '🛡 심의종료일', 'date'], ['agencyLink', '🔌 대행사 연동', 'text'],
-      ['reportLink', '🔗 보고링크', 'link'], ['keyNotes', '⚠️ 주요 특이사항', 'area'], ['csNotes', '📌 CS 주의사항', 'area'],
-      ['scheduleNotes', '🗒 일정 내용', 'area'], ['active', '🚦 진행 중', 'check'],
+      // v3.5.0 — PC v2.8.8 · v2.8.9 와 같게: 병원명(글자) → 업체 고르기, 담당자 · 재계약일 · 심의종료일 · 일정 내용 칸은 화면에서 뺐다(자료는 그대로)
+      ['name', '🏷 카드 이름', 'text'], ['media', '📡 매체', 'text'], ['clinic', '🏥 업체', 'client'],
+      ['checkWeekday', '🔁 점검 요일', 'weekday'], ['owners', '🙋 점검 담당', 'owners'], ['active', '🚦 진행 상태', 'check'],
+      ['budget', '💰 월 예산', 'text'], ['agencyLink', '🔌 대행사 연동', 'text'], ['reportLink', '🔗 보고링크', 'link'],
+      ['keyNotes', '⚠️ 주요 특이사항', 'area'], ['csNotes', '📌 CS 주의사항', 'area'],
     ];
     const box = $('#ic-props', B);
     box.innerHTML = F.map(([f, label, type]) => {
@@ -298,6 +304,11 @@ export async function openCard(id, opts = {}) {
       if (type === 'weekday') {
         input = `<select class="input" data-f="${f}"><option value="">점검 요일 없음</option>${[1, 2, 3, 4, 5, 6, 0].map((d) => `<option value="${d}" ${v === d ? 'selected' : ''}>매주 ${WD[d]}요일</option>`).join('')}</select>`;
       } else if (type === 'owners') input = '<div class="op-box" id="ic-owners"></div>';
+      else if (type === 'client') {
+        const name = clientName(), memo = c.clinic || '';
+        input = `<button type="button" id="ic-client" class="client-pick${name ? ' on' : ''}">🏥 <span class="client-pick-name">${esc(name || '업체 없음')}</span></button>`
+          + (!name && memo ? `<span class="muted prop-note">적어 둔 이름: ${esc(memo)} — 눌러서 업체로 고르세요</span>` : '');
+      }
       else if (type === 'date') input = `<input class="input" type="date" data-f="${f}" value="${esc(v || '')}" />`;
       else if (type === 'area') input = `<textarea class="input" rows="2" data-f="${f}" placeholder="비어 있음">${esc(v || '')}</textarea>`;
       else if (type === 'check') input = `<label class="check-line"><input type="checkbox" data-f="${f}" ${v ? 'checked' : ''} /> 진행 중 <span class="muted">(해제하면 종료)</span></label>`;
@@ -311,12 +322,12 @@ export async function openCard(id, opts = {}) {
       allowEmpty: true,
       onChange: (ids) => saveProp({ checkOwner: ids[0] || null, checkCoOwners: ids.slice(1) }),
     });
+    $('#ic-client', box).addEventListener('click', pickCardClient);
     for (const el of $$('[data-f]', box)) {
       const go = () => {
         const f = el.dataset.f;
         let v = el.type === 'checkbox' ? el.checked : el.value;
         if (f === 'checkWeekday') v = v === '' ? null : Number(v);
-        if (f === 'renewOn' || f === 'reviewEndOn') v = v || null;
         if (f === 'name' && !String(v).trim()) { el.value = cur.card.name; return toast('카드 이름은 비울 수 없습니다', true); }
         if ((cur.card[f] ?? '') === (v ?? '')) return;
         saveProp({ [f]: v });
@@ -324,6 +335,25 @@ export async function openCard(id, opts = {}) {
       if (el.tagName === 'TEXTAREA') el.addEventListener('input', debounce(go, 700));
       el.addEventListener('change', go);
     }
+  }
+  // 이 카드의 업체 = 점검 업무(반복 규칙)에 붙은 업체. 규칙이 아직 없으면 카드에 적어 둔 이름 (PC 와 같은 규칙)
+  function clientName() {
+    return cur.ruleTag === null || cur.ruleTag === undefined ? cur.card.clinic || '' : cur.ruleTag;
+  }
+  async function pickCardClient() {
+    const id = cur.card.id, now = clientName();
+    const v = await nav.pickClient(now, '이 카드의 업체');
+    if (v === null || cur.card.id !== id) return;
+    if (v === now && v === (cur.card.clinic || '')) return;
+    try {
+      cur.card = await api.b.updateInspection(actor(), id, { clinic: v });
+      try { cur.ruleTag = (await api.b.getInspection(actor(), id)).ruleTag; } catch { /* 못 읽어도 카드에는 저장됐다 */ }
+      renderProps(); renderChips();
+      const applied = cur.ruleTag;
+      if (applied === null || applied === undefined) { if (v) toast('업체를 저장했습니다. 점검 요일과 담당을 정하면 점검 업무에 붙습니다'); }
+      else if (applied !== v) toast('카드에는 저장했지만 점검 업무에는 붙이지 못했습니다. 점검 담당이나 관리자가 바꿔 주세요', true);
+      else toast(v ? `점검 업무에 🏥 ${v} 업체를 붙였습니다` : '점검 업무의 업체를 비웠습니다');
+    } catch (err) { toast(cleanErr(err), true); }
   }
   async function saveProp(patch) {
     try {
@@ -334,6 +364,11 @@ export async function openCard(id, opts = {}) {
       if ('checkWeekday' in patch || 'active' in patch || 'checkOwner' in patch) {
         await api.b.generateRecurring(actor()).catch(() => 0);
         if ('checkWeekday' in patch && patch.checkWeekday !== null) toast(`매주 ${WD[patch.checkWeekday]}요일에 '점검_${cur.card.name}' 업무가 들어갑니다`);
+        try {
+          const before = clientName();
+          cur.ruleTag = (await api.b.getInspection(actor(), cur.card.id)).ruleTag;
+          if (clientName() !== before) { renderProps(); renderChips(); }
+        } catch { /* 못 읽어도 화면은 그대로 */ }
       }
     } catch (err) { toast(cleanErr(err), true); }
   }

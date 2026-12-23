@@ -4,7 +4,7 @@ import {
   APP_VERSION, WD, state, api, actor, $, $$, esc, todayStr, parseDate, addDays, fmt, dateLabel, cleanErr, timeAgo, debounce,
   toast, confirmSheet, inputSheet, sheet, openPage, closeAllPages, ownerPicker, ownerOptions, canManage, coOf, ownerIdsOf, ownerNames, nav,
   holidays, loadHolidays,
-} from './core.js?v=3.4.1';
+} from './core.js?v=3.5.0';
 
 // ---------- 더보기 탭 ----------
 nav.moreTab = async () => {

@@ -463,3 +463,7 @@ details.sec[open] > summary::after { content: '▴'; }
 .hd-plan-row:first-child { border-top: 0; }
 .hd-plan-task { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .hd-plan-row.made .hd-plan-task { color: var(--muted); font-weight: 400; }
+
+/* 점검 카드의 업체 고르기 (v3.5.0) */
+.prop .client-pick { align-self: flex-start; max-width: 100%; padding: 8px 12px; font-size: 15px; }
+.prop-note { font-size: 12px; }

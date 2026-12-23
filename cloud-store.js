@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일 — 직접 고치지 마세요. (원본: src/cloud-store.js, 만들기: npm run web)
-// PC 앱 v2.8.3 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
+// PC 앱 v2.9.0 과 같은 서버 연결 코드를 휴대폰 웹앱에서 쓰려고 브라우저용으로 감싼 것입니다.
 export function defineCloudStore(deps) {
   const global = globalThis;
   const module = { exports: {} };
@@ -117,7 +117,7 @@ function clientFromTitle(title, names) {
   }
   // 띄어 쓴 제목
   const shorts = (n) => {
-    const a = norm(String(n).replace(/\(주\)|㈜|주식회사/g, '').replace(/\s+\S+점$/, '')), b = a.replace(/(한방병원|한의원|치과의원|치과병원|병원|의원|치과)$/, '');
+    const a = norm(String(n).replace(/\(주\)|㈜|주식회사/g, '').replace(/\s+\S+점$/, '')).replace(/(한방병원|한의원|치과의원|치과병원|병원|의원)[^\s]{1,8}점$/, '$1'), b = a.replace(/(한방병원|한의원|치과의원|치과병원|병원|의원|치과)$/, '');
     return [a, b, b.replace(/(신경정신과|신경과|디자인|여성)$/, '')].filter((x) => x.length >= 2);
   };
   const text = String(title || '').trim().replace(/^[[(【]\s*([^\])】]+?)\s*[\])】]/, '$1 ');
@@ -131,7 +131,43 @@ function clientFromTitle(title, names) {
     const alias = CLIENT_ALIASES[seg], hits = alias ? [alias] : list.filter((x) => shorts(x).includes(seg));
     if (hits.length === 1) return { client: hits[0], title: rest, weak: true };
   }
+  // 제목 중간에 든 업체 (v2.9.0): '기타_한음 카드뉴스 업로드' → 업체 한음신경정신과한의원. 제목은 그대로 둔다.
+  //   낱말 하나(또는 붙어 있는 두 낱말)가 업체 이름 · 꼬리말을 뗀 이름 · 별칭과 같고, 그렇게 찾은 업체가 딱 하나일 때만.
+  //   weak 이라 업체를 따로 골라 두었으면 그대로 둔다. inside = 제목을 안 바꿨다는 표시.
+  const toks = [...String(title || '').matchAll(/[^\s_\-–/:·,|()[\]{}+&'"]+/g)].map((m) => m[0]);
+  const look = (seg) => {
+    const s = norm(seg);
+    if (s.length < 2) return '';
+    const exact = list.find((x) => norm(x) === s);
+    if (exact) return exact;
+    if (CLIENT_ALIASES[s]) return CLIENT_ALIASES[s];
+    const hits = list.filter((x) => shorts(x).includes(s));
+    return hits.length === 1 ? hits[0] : '';
+  };
+  const found = new Set();
+  for (let i = 0; i < toks.length; i++) {
+    const two = i + 1 < toks.length ? look(toks[i] + toks[i + 1]) : '';
+    if (two) { found.add(two); i++; continue; }
+    const one = look(toks[i]);
+    if (one) found.add(one);
+  }
+  if (toks.length >= 2 && found.size === 1) return { client: [...found][0], title: String(title || '').trim(), weak: true, inside: true };
   return null;
+}
+// 자주 쓰는 업무 (v2.9.0): 손으로 올린 업무를 '업체 + 제목'으로 묶어 2번 넘게 쓴 것만, 많이 쓴 순 → 최근 순. 입력칸의 빠른 입력이 쓴다
+// ※ store.js 와 cloud-store.js 에 같은 코드
+function rankFrequent(rows, max = 80) {
+  const m = new Map();
+  for (const r of rows) {
+    const title = String(r.title || '').trim(), tag = String(r.tag || '').trim();
+    if (!title) continue;
+    const k = tag + '\u0001' + title, cur = m.get(k);
+    if (cur) { cur.count++; if (String(r.date || '') > cur.last) cur.last = String(r.date || ''); }
+    else m.set(k, { title, tag, count: 1, last: String(r.date || '') });
+  }
+  return [...m.values()].filter((x) => x.count >= 2)
+    .sort((a, b) => b.count - a.count || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) || a.title.localeCompare(b.title, 'ko'))
+    .slice(0, max);
 }
 const LANDING_DAYS = 180; // 서버 트리거와 같은 값 (종료일은 서버가 최종 계산)
 const AHEAD_DAYS = 7;     // 반복·점검 업무를 며칠 앞까지 미리 만들어 둘지 (store.js 와 같게 유지)
@@ -144,6 +180,14 @@ const INSP_MAP = {
   scheduleNotes: 'schedule_notes', body: 'body', active: 'active', notionId: 'notion_id',
 };
 const INSP_BUCKET = 'inspection-files';
+// 전체 자료 백업이 읽는 표 (v2.9.0): [표, 정렬 기준(나눠 읽을 때 순서가 흔들리지 않게), 핵심 표인가]
+const BACKUP_TABLES = [
+  ['profiles', ['id'], true], ['tasks', ['id'], true], ['recurring_tasks', ['id'], true], ['task_logs', ['id'], false],
+  ['inspections', ['id'], true], ['inspection_changes', ['id'], false], ['inspection_comments', ['id'], true],
+  ['inspection_comment_reactions', ['comment_id', 'user_id', 'emoji'], false], ['inspection_files', ['id'], false],
+  ['meeting_items', ['id'], false], ['ad_reviews', ['id'], true], ['holidays', ['date'], false],
+  ['holiday_task_runs', ['run_start'], false], ['grants', ['grantee_id', 'owner_id'], false], ['notifications', ['id'], false],
+];
 function rowToInspection(r) {
   const o = { id: r.id, recurringId: r.recurring_id || null, createdBy: r.created_by || null, createdAt: r.created_at, updatedAt: r.updated_at };
   for (const [k, col] of Object.entries(INSP_MAP)) o[k] = r[col];
@@ -652,7 +696,15 @@ class CloudStore {
     check(c.error, '점검 카드를 찾을 수 없습니다.');
     check(ch.error, '변경 이력을 불러오지 못했습니다.');
     check(f.error, '첨부파일 목록을 불러오지 못했습니다.');
-    return { card: rowToInspection(c.data), changes: ch.data.map(rowToInspChange), files: f.data.map(rowToInspFile) };
+    const card = rowToInspection(c.data);
+    return { card, changes: ch.data.map(rowToInspChange), files: f.data.map(rowToInspFile), ruleTag: await this._inspRuleTag(card) };
+  }
+
+  // 점검 업무에 실제로 붙는 업체 (v2.8.8) — 반복 규칙이 없거나 볼 수 없으면 null
+  async _inspRuleTag(card) {
+    if (!card || !card.recurringId) return null;
+    const { data } = await this.sb.from('recurring_tasks').select('tag').eq('id', card.recurringId).maybeSingle();
+    return data ? data.tag || '' : null;
   }
 
   _inspRow(d) {
@@ -680,10 +732,25 @@ class CloudStore {
   async updateInspection(_actorId, id, patch) {
     const row = this._inspRow(patch);
     delete row.notion_id;
+    // 카드의 업체 → 점검 업무의 업체 (v2.8.8). 서버 트리거는 반복 규칙의 업체를 모르므로 앱이 맞춘다
+    //  · 업체를 바꿨을 때: 규칙과 오늘 이후 안 끝난 점검 업무에 반영
+    //  · 요일·담당을 정해 규칙이 새로 생겼을 때: 카드의 업체를 그 규칙에 넣는다
+    const watch = ['clinic', 'checkWeekday', 'checkOwner', 'active'].some((k) => k in patch);
+    let hadRule = true;
+    if (watch) {
+      const { data: cur } = await this.sb.from('inspections').select('recurring_id').eq('id', id).maybeSingle();
+      hadRule = !!(cur && cur.recurring_id);
+    }
     const { data, error } = await this.sb.from('inspections').update(row).eq('id', id).select();
     check(error, '점검 카드 수정에 실패했습니다.');
     if (!data || !data.length) throw new Error('점검 카드를 찾을 수 없습니다.');
-    return rowToInspection(data[0]);
+    const card = rowToInspection(data[0]);
+    if (watch && card.recurringId && ('clinic' in patch || (!hadRule && card.clinic))) {
+      // 규칙을 고칠 권한이 없으면(점검 담당·관리자가 아님) 카드에만 남는다 → 화면이 알려 준다
+      try { await this.updateRecurring(null, card.recurringId, { tag: card.clinic || '' }); }
+      catch (e) { console.error('점검 업무 업체 반영 실패:', e && e.message); }
+    }
+    return card;
   }
 
   async removeInspection(_actorId, id) {
@@ -1093,6 +1160,49 @@ class CloudStore {
     return data.map(rowToTask);
   }
 
+  // ---------- 전체 자료 백업 (v2.9.0, main 의 src/backup.js 가 부른다) ----------
+  // 로그인한 계정이 볼 수 있는 줄을 표마다 1,000줄씩 끊어 전부 읽는다. 핵심 표를 못 읽으면 실패, 나머지는 skipped 에 적고 넘어간다.
+  async backupDump() {
+    if (!this.user) throw new Error('로그인이 필요합니다.');
+    const tables = {}, skipped = [];
+    for (const [table, keys, core] of BACKUP_TABLES) {
+      const rows = [];
+      let failed = null;
+      for (let from = 0; ; from += 1000) {
+        let q = this.sb.from(table).select('*');
+        for (const k of keys) q = q.order(k);
+        const { data, error } = await q.range(from, from + 999);
+        if (error) { failed = error; break; }
+        rows.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      if (failed) {
+        if (core) throw new Error(`'${table}' 표를 읽지 못했습니다: ${failed.message || failed}`);
+        skipped.push({ table, reason: String(failed.message || failed).slice(0, 200) });
+        continue;
+      }
+      tables[table] = rows;
+    }
+    return { tables, skipped };
+  }
+
+  async backupFile(storagePath) {
+    const dl = await this.sb.storage.from(INSP_BUCKET).download(storagePath);
+    check(dl.error, '파일을 내려받지 못했습니다.');
+    return Buffer.from(await dl.data.arrayBuffer());
+  }
+
+  // 자주 쓰는 업무 (v2.9.0): 지난 90일 동안 그 사람이 손으로 올린 업무 (반복 · 자동 생성분 제외)
+  async frequentTasks(_actorId, ownerId) {
+    const me = this.user;
+    if (!me) return [];
+    const { data, error } = await this.sb.from('tasks').select('title,tag,date')
+      .eq('owner_id', ownerId || me.id).is('recurring_id', null).is('source_key', null)
+      .gte('date', addDays(ymd(new Date()), -90)).order('date', { ascending: false }).limit(1500);
+    if (error) return [];
+    return rankFrequent(data || []);
+  }
+
   // ---------- 업체 ----------
   // 업체 목록 + 업무 수 (v2.5.0). 서버 함수 task_clients 가 없으면 업무의 업체 칸에서 센다
   // 제목 → 업체 자동 지정에 쓰는 업체 이름 목록 (5분 보관 — 업무 올릴 때마다 서버에 묻지 않게)
@@ -1100,6 +1210,7 @@ class CloudStore {
     if (this._cnCache && Date.now() - this._cnCache.at < 5 * 60 * 1000) return this._cnCache.list;
     let list = [];
     try { list = (await this.listClients()).map((x) => x.name); } catch { /* 목록을 못 받으면 별칭만으로 */ }
+    if (this.extraNames) list = [...list, ...this.extraNames(list)];   // 현황판에만 있는 새 계약 업체 (v2.8.5, main.js 가 넣어 준다)
     this._cnCache = { at: Date.now(), list };
     return list;
   }
